@@ -348,7 +348,7 @@ p <- ggplot() +
       "Red dashed line: 0 C isotherm"
     )
   ) +
-  theme_void(base_) +
+  theme_void() +
   theme(
     plot.background = element_rect(fill = "#dceef7", color = NA),
     panel.background = element_rect(fill = "#dceef7", color = NA),
