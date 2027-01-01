@@ -1,4 +1,10 @@
+.DS_Store
 .Rhistory
 .RData
 .Rproj.user/
-*.Rproj
+data/gfs_*/
+data/*.grib2
+data/*.tif
+data/*.zip
+data/terrain_basemap*
+data/china_province.geojson
