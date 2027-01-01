@@ -1,31 +1,31 @@
 # viz_gis
 
-R 数据可视化与 GIS 工作流集合：空间数据处理、地图制图、生态统计图形与出版级出图模板。
+A collection of R data visualization and GIS workflows: spatial data processing, map production, ecological statistical graphics, and templates for publication-quality figures.
 
-## 内容
+## Contents
 
-- 地图：行政区划、样点分布、栅格地形与气候面、降水与温度空间图
-- 群落与排序：NMDS / PCoA 排序图、类群组成星图、核心类群比较
-- 统计图形：热图、环形分类树、森林图、效应量图
-- 表格与模型表达：基线表、回归效应表、边际效应与预测曲线
+- Maps: administrative boundaries, sampling-site distributions, raster terrain and climate surfaces, and spatial maps of precipitation and temperature
+- Community and ordination: NMDS and PCoA ordination plots, taxon composition star plots, and core-taxon comparisons
+- Statistical graphics: heatmaps, circular classification trees, forest plots, and effect-size plots
+- Tables and model communication: baseline tables, regression effect tables, marginal effects, and prediction curves
 
-## 目录
+## Layout
 
 ```
 viz_gis/
-├── R/          可复用函数
-├── scripts/    示例脚本，一图一文件
-├── data/       示例数据（小体积、可公开）
-├── figures/    示例输出图
-└── docs/       方法说明与读图注意事项
+├── R/          reusable functions
+├── scripts/    example scripts, one figure per file
+├── data/       example data (small, publicly shareable)
+├── figures/    example output figures
+└── docs/       methods notes and guidance on reading the figures
 ```
 
-## 约定
+## Conventions
 
-- 脚本首行空行，包库集中加载，管道用 `%>%`
-- 变量 lowerCamelCase，图形只 print 展示，导出单独写明
-- 示例数据均为模拟或公开数据，来源在脚本头部注明
+- Scripts start with a blank line, packages are loaded together at the top, and pipelines use `%>%`
+- Variables use lowerCamelCase; figures are shown with print, and exporting is written out explicitly
+- Example data are simulated or public, with the source noted at the top of each script
 
-## 依赖
+## Dependencies
 
-R >= 4.3，核心包：ggplot2、dplyr、sf、terra、tmap。按脚本头部 library 清单安装即可。
+R >= 4.3. Core packages: ggplot2, dplyr, sf, terra, and tmap. Install the packages listed in the library block at the top of each script.
