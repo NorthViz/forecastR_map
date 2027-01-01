@@ -527,9 +527,9 @@ finishMap <- function(p, title, caption) {
       plot.caption = element_text(size = 9, hjust = 1),
       plot.margin = margin(12, 12, 12, 12),
       legend.position = c(0.90, 0.17),
-      legend.background = element_rect(
-        fill = alpha("white", 0.88), color = "#cccccc"
-      ),
+      legend.background = element_rect(fill = NA, color = NA),
+      legend.box.background = element_rect(fill = NA, color = NA),
+      legend.key = element_rect(fill = NA, color = NA),
       legend.key.height = unit(0.95, "cm"),
       legend.text = element_text(size = 10, hjust = 0),
       legend.title = element_text(size = 11, hjust = 0)
@@ -582,7 +582,7 @@ legendData <- tibble(
   )
 legendHeader <- tibble(
   groupName = c("Rain", "Sleet", "Snow"),
-  headerX = 920000 + (1:3 - 1) * 620000,
+  headerX = 835000 + (1:3 - 1) * 620000,
   headerY = -1770000
 )
 precipPlot <- baseMap() +
@@ -602,13 +602,7 @@ precipPlot <- baseMap() +
     linetype = "dashed"
   ) +
   annotate(
-    "rect",
-    xmin = 720000, xmax = 2620000,
-    ymin = -2350000, ymax = -1550000,
-    fill = "white", alpha = 0.88, color = "#cccccc"
-  ) +
-  annotate(
-    "text", x = 770000, y = -1650000, hjust = 0,
+    "text", x = 835000, y = -1650000, hjust = 0,
     label = "24-hour precipitation (mm)", size = 4.2
   ) +
   geom_text(
@@ -745,7 +739,7 @@ saveMap(
 saveMap(
   continuousMap(
     "evap", "U.S. Potential Evaporation Forecast",
-    "Potential evap. (mm/day)",
+    "Poten. evap. (mm/d)",
     c("#ffffe5", "#f7fcb9", "#d9f0a3", "#addd8e", "#78c679",
       "#41ab5d", "#238443", "#006837", "#004529"),
     seq(0, 8, by = 1),
