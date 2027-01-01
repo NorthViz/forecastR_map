@@ -8,13 +8,23 @@ library(terra)
 forecastDate <- as.Date("2027-01-01")
 initCycle <- 0
 
-# ---- paths ----
+# ---- paths and regions ----
 baseDir <- normalizePath(".")
 mapCrs <- paste(
   "+proj=lcc +lat_1=33 +lat_2=45 +lat_0=39 +lon_0=-96",
   "+datum=WGS84 +units=m +no_defs"
 )
-usExtent <- ext(-125, -66, 24, 50)
+alaskaCrs <- paste(
+  "+proj=lcc +lat_1=55 +lat_2=65 +lat_0=64 +lon_0=-154",
+  "+datum=WGS84 +units=m +no_defs"
+)
+hawaiiCrs <- paste(
+  "+proj=lcc +lat_1=8 +lat_2=18 +lat_0=13 +lon_0=-157",
+  "+datum=WGS84 +units=m +no_defs"
+)
+conusExtent <- ext(-125, -66, 24, 50)
+alaskaExtent <- ext(-189, -129, 51, 72)
+hawaiiExtent <- ext(-161, -154, 18, 23)
 
 startUtc <- as.POSIXct(
   paste(forecastDate, "12:00:00"), tz = "UTC"
@@ -27,7 +37,7 @@ precipHours <- startHour + c(6, 12, 18, 24)
 tempHours <- startHour + c(12, 24)
 cacheDir <- file.path(baseDir, "data", paste0(
   "gfs_", format(forecastDate, "%Y%m%d"), "_",
-  sprintf("%02d", initCycle)
+  sprintf("%02d", initCycle), "_all"
 ))
 dir.create(cacheDir, showWarnings = FALSE, recursive = TRUE)
 gfsDir <- paste0(
@@ -44,28 +54,30 @@ precipUrls <- paste0(
   "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl?file=",
   sprintf("gfs.t%02dz.pgrb2.0p25.f%03d", initCycle, precipHours),
   "&var_APCP=on&lev_surface=on&subregion=",
-  "&leftlon=235&rightlon=294&toplat=50&bottomlat=24&dir=", gfsDir
+  "&leftlon=170&rightlon=295&toplat=72&bottomlat=18&dir=", gfsDir
 )
 tempUrls <- paste0(
   "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl?file=",
   sprintf("gfs.t%02dz.pgrb2.0p25.f%03d", initCycle, tempHours),
   "&var_TMP=on&lev_2_m_above_ground=on&subregion=",
-  "&leftlon=235&rightlon=294&toplat=50&bottomlat=24&dir=", gfsDir
+  "&leftlon=170&rightlon=295&toplat=72&bottomlat=18&dir=", gfsDir
 )
 allFiles <- c(precipFiles, tempFiles)
 allUrls <- c(precipUrls, tempUrls)
 needDownload <- !file.exists(allFiles) |
   file.info(allFiles)$size < 10000
 if (any(needDownload)) {
-  download.file(
+  invisible(Map(
+    download.file,
     allUrls[needDownload], allFiles[needDownload],
-    mode = "wb", quiet = TRUE
-  )
+    MoreArgs = list(mode = "wb", quiet = TRUE)
+  ))
 }
 if (any(file.info(allFiles)$size < 10000)) {
   stop("GFS data download failed, check forecastDate and initCycle")
 }
 
+# ---- state boundaries ----
 stateFile <- file.path(baseDir, "data", "us_states.geojson")
 if (!file.exists(stateFile)) {
   download.file(
@@ -76,23 +88,56 @@ if (!file.exists(stateFile)) {
     stateFile, mode = "wb", quiet = TRUE
   )
 }
-state <- read_sf(stateFile) %>%
-  filter(!name %in% c("Alaska", "Hawaii", "Puerto Rico")) %>%
+stateAll <- read_sf(stateFile) %>%
   st_make_valid() %>%
-  st_collection_extract("POLYGON") %>%
+  st_collection_extract("POLYGON")
+stateConus <- stateAll %>%
+  filter(!name %in% c("Alaska", "Hawaii", "Puerto Rico")) %>%
   st_transform(mapCrs)
-usOutline <- st_sf(geometry = st_union(state))
+stateAlaska <- stateAll %>%
+  filter(name == "Alaska") %>%
+  st_transform(alaskaCrs)
+stateHawaii <- stateAll %>%
+  filter(name == "Hawaii") %>%
+  st_transform(hawaiiCrs)
+outlineConus <- st_sf(geometry = st_union(stateConus))
+outlineAlaska <- st_sf(geometry = st_union(stateAlaska))
+outlineHawaii <- st_sf(geometry = st_union(stateHawaii))
 
-basemapFile <- file.path(baseDir, "data", "us_terrain_basemap.png")
-basemapExtentFile <- file.path(
-  baseDir, "data", "us_terrain_basemap_extent.txt"
+# ---- inset placement, usmap style ----
+alaskaScale <- 0.30
+alaskaBox <- st_bbox(stateAlaska)
+alaskaOffset <- c(
+  -2620000 - alaskaBox[["xmin"]] * alaskaScale,
+  -2180000 - alaskaBox[["ymin"]] * alaskaScale
 )
-if (!file.exists(basemapFile)) {
-  elevFile <- file.path(baseDir, "data", "wc2.1_30s_elev.tif")
-  if (!file.exists(elevFile)) {
-    elevZip <- file.path(baseDir, "wc2.1_30s_elev.zip")
-    if (!file.exists(elevZip)) {
-      elevZip <- file.path(baseDir, "data", "wc2.1_30s_elev.zip")
+hawaiiScale <- 1.5
+hawaiiBox <- st_bbox(stateHawaii)
+hawaiiOffset <- c(
+  -1550000 - hawaiiBox[["xmin"]] * hawaiiScale,
+  -2180000 - hawaiiBox[["ymin"]] * hawaiiScale
+)
+shiftSf <- function(x, scale, offset) {
+  st_geometry(x) <- st_geometry(x) * scale + offset
+  st_crs(x) <- mapCrs
+  x
+}
+statePlot <- bind_rows(
+  stateConus,
+  shiftSf(stateAlaska, alaskaScale, alaskaOffset),
+  shiftSf(stateHawaii, hawaiiScale, hawaiiOffset)
+)
+outlinePlot <- bind_rows(
+  outlineConus,
+  shiftSf(outlineAlaska, alaskaScale, alaskaOffset),
+  shiftSf(outlineHawaii, hawaiiScale, hawaiiOffset)
+)
+
+# ---- DEM hillshade basemaps ----
+elevFile <- file.path(baseDir, "data", "wc2.1_30s_elev.tif")
+if (!file.exists(elevFile)) {
+  elevZip <- file.path(baseDir, "data", "wc2.1_30s_elev.zip")
+  if (!file.exists(elevZip)) {
     options(timeout = 600)
     download.file(
       paste0(
@@ -101,99 +146,192 @@ if (!file.exists(basemapFile)) {
       ),
       elevZip, mode = "wb"
     )
-    }
-    unzip(elevZip, exdir = file.path(baseDir, "data"))
   }
-  elevation <- rast(elevFile) %>%
-    crop(usExtent) %>%
-    project(mapCrs, res = 1200, method = "bilinear") %>%
-    mask(vect(usOutline))
-  slope <- terrain(elevation, "slope", unit = "radians")
-  aspect <- terrain(elevation, "aspect", unit = "radians")
-  shadeMean <- shade(
-    slope, aspect, angle = 45,
-    direction = 315
-  ) %>%
-    app(mean, na.rm = TRUE)
-  elevMatrix <- t(as.matrix(elevation, wide = TRUE))
-  shadeMatrix <- t(as.matrix(shadeMean, wide = TRUE))
-  elevNorm <- pmin(pmax((elevMatrix - 1000) / 3400, 0), 1)
-  tintPalette <- colorRampPalette(
-    c("#fdfdfd", "#efeeec", "#d8d6d3")
-  )(101)
-  tintIndex <- round(elevNorm * 100) + 1
-  tintRgb <- col2rgb(tintPalette[tintIndex])
-  shadeFactor <- as.vector(0.5 + 0.5 * shadeMatrix)
-  basemap <- rast(
-    nrows = nrow(elevation), ncols = ncol(elevation),
-    xmin = xmin(elevation), xmax = xmax(elevation),
-    ymin = ymin(elevation), ymax = ymax(elevation),
-    crs = mapCrs, nlyrs = 4
+  unzip(elevZip, exdir = file.path(baseDir, "data"))
+}
+makeBasemap <- function(regionExtent, regionCrs, outline,
+                        cacheName, res) {
+  basemapFile <- file.path(
+    baseDir, "data", paste0(cacheName, "_terrain_basemap.png")
   )
-  values(basemap) <- cbind(
-    tintRgb[1, ] * shadeFactor,
-    tintRgb[2, ] * shadeFactor,
-    tintRgb[3, ] * shadeFactor,
-    ifelse(is.na(as.vector(elevMatrix)), 0, 255)
+  extentFile <- file.path(
+    baseDir, "data", paste0(cacheName, "_terrain_basemap_extent.txt")
   )
-  writeRaster(
-    basemap, basemapFile, datatype = "INT1U", overwrite = TRUE
-  )
-  writeLines(
-    paste(
-      xmin(elevation), xmax(elevation),
-      ymin(elevation), ymax(elevation)
-    ),
-    basemapExtentFile
+  if (!file.exists(basemapFile) || !file.exists(extentFile)) {
+    elevationAll <- rast(elevFile)
+    if (xmin(regionExtent) < -180) {
+      eastPart <- crop(
+        elevationAll,
+        ext(xmin(regionExtent) + 360, 180,
+            ymin(regionExtent), ymax(regionExtent))
+      )
+      ext(eastPart) <- ext(
+        xmin(regionExtent), -180,
+        ymin(regionExtent), ymax(regionExtent)
+      )
+      westPart <- crop(
+        elevationAll,
+        ext(-180, xmax(regionExtent),
+            ymin(regionExtent), ymax(regionExtent))
+      )
+      elevation <- merge(eastPart, westPart)
+    } else {
+      elevation <- crop(elevationAll, regionExtent)
+    }
+    elevation <- elevation %>%
+      project(regionCrs, res = res, method = "bilinear") %>%
+      mask(vect(outline))
+    slope <- terrain(elevation, "slope", unit = "radians")
+    aspect <- terrain(elevation, "aspect", unit = "radians")
+    shadeMean <- shade(
+      slope, aspect, angle = 45, direction = 315
+    ) %>%
+      app(mean, na.rm = TRUE)
+    elevMatrix <- t(as.matrix(elevation, wide = TRUE))
+    shadeMatrix <- t(as.matrix(shadeMean, wide = TRUE))
+    elevNorm <- pmin(pmax((elevMatrix - 1000) / 3400, 0), 1)
+    tintPalette <- colorRampPalette(
+      c("#f7f7f7", "#e3e1de", "#bdbab5")
+    )(101)
+    tintIndex <- round(elevNorm * 100) + 1
+    tintRgb <- col2rgb(tintPalette[tintIndex])
+    shadeFactor <- as.vector(0.35 + 0.65 * shadeMatrix)
+    basemap <- rast(
+      nrows = nrow(elevation), ncols = ncol(elevation),
+      xmin = xmin(elevation), xmax = xmax(elevation),
+      ymin = ymin(elevation), ymax = ymax(elevation),
+      crs = regionCrs, nlyrs = 4
+    )
+    values(basemap) <- cbind(
+      tintRgb[1, ] * shadeFactor,
+      tintRgb[2, ] * shadeFactor,
+      tintRgb[3, ] * shadeFactor,
+      ifelse(is.na(as.vector(elevMatrix)), 0, 255)
+    )
+    writeRaster(
+      basemap, basemapFile, datatype = "INT1U", overwrite = TRUE
+    )
+    writeLines(
+      paste(
+        xmin(elevation), xmax(elevation),
+        ymin(elevation), ymax(elevation)
+      ),
+      extentFile
+    )
+  }
+  list(
+    image = readPNG(basemapFile),
+    extent = as.numeric(strsplit(readLines(extentFile), " ")[[1]])
   )
 }
-basemapExtent <- as.numeric(strsplit(
-  readLines(basemapExtentFile), " "
-)[[1]])
-basemapImage <- readPNG(basemapFile)
-
-precipLayers <- which(grepl("06 hr", names(rast(precipFiles))))
-precipTotal <- rast(precipFiles)[[precipLayers]] %>%
-  app(sum, na.rm = TRUE) %>%
-  rotate() %>%
-  crop(usExtent) %>%
-  disagg(fact = 6, method = "bilinear") %>%
-  focal(w = matrix(1, 11, 11), fun = mean, na.rm = TRUE)
-tempMean <- rast(tempFiles) %>%
-  app(mean, na.rm = TRUE) %>%
-  rotate() %>%
-  crop(usExtent) %>%
-  resample(precipTotal, method = "bilinear") %>%
-  focal(w = matrix(1, 11, 11), fun = mean, na.rm = TRUE)
-tempMean <- tempMean - 273.15
-
-precipStack <- c(precipTotal, tempMean) %>%
-  project(mapCrs, res = 5000, method = "bilinear") %>%
-  mask(vect(usOutline))
-names(precipStack) <- c("precip", "temp")
-precipData <- as.data.frame(precipStack, xy = TRUE, na.rm = TRUE) %>%
-  filter(precip >= 0.5) %>%
-  mutate(
-    precipClass = case_when(
-      temp < 1 & precip < 2.5 ~ "Snow 0.5~2.5",
-      temp < 1 & precip < 5 ~ "Snow 2.5~5",
-      temp < 1 & precip < 10 ~ "Snow 5~10",
-      temp < 1 & precip < 20 ~ "Snow 10~20",
-      temp < 1 ~ "Snow ≥20",
-      temp < 3 & precip < 10 ~ "Sleet 0.5~10",
-      temp < 3 ~ "Sleet ≥10",
-      precip < 10 ~ "Rain 0.5~10",
-      precip < 25 ~ "Rain 10~25",
-      precip < 50 ~ "Rain 25~50",
-      precip < 100 ~ "Rain 50~100",
-      TRUE ~ "Rain ≥100"
-    ),
-    precipClass = factor(precipClass, levels = c(
-      "Rain 0.5~10", "Rain 10~25", "Rain 25~50", "Rain 50~100", "Rain ≥100",
-      "Sleet 0.5~10", "Sleet ≥10",
-      "Snow 0.5~2.5", "Snow 2.5~5", "Snow 5~10", "Snow 10~20", "Snow ≥20"
-    ))
+basemapConus <- makeBasemap(
+  conusExtent, mapCrs, outlineConus, "conus", 2000
+)
+basemapAlaska <- makeBasemap(
+  alaskaExtent, alaskaCrs, outlineAlaska, "alaska", 4000
+)
+basemapHawaii <- makeBasemap(
+  hawaiiExtent, hawaiiCrs, outlineHawaii, "hawaii", 1500
+)
+shiftExtent <- function(extent, scale, offset) {
+  c(
+    extent[1] * scale + offset[1],
+    extent[2] * scale + offset[1],
+    extent[3] * scale + offset[2],
+    extent[4] * scale + offset[2]
   )
+}
+extentConus <- basemapConus$extent
+extentAlaska <- shiftExtent(
+  basemapAlaska$extent, alaskaScale, alaskaOffset
+)
+extentHawaii <- shiftExtent(
+  basemapHawaii$extent, hawaiiScale, hawaiiOffset
+)
+
+# ---- precipitation and temperature ----
+precipLayers <- which(grepl("06 hr", names(rast(precipFiles))))
+precipFull <- rast(precipFiles)[[precipLayers]] %>%
+  app(sum, na.rm = TRUE) %>%
+  disagg(fact = 4, method = "bilinear") %>%
+  focal(w = matrix(1, 7, 7), fun = mean, na.rm = TRUE)
+tempFull <- rast(tempFiles) %>%
+  app(mean, na.rm = TRUE) %>%
+  resample(precipFull, method = "bilinear") %>%
+  focal(w = matrix(1, 7, 7), fun = mean, na.rm = TRUE)
+
+makeRegionData <- function(regionExtent, regionCrs, outline,
+                           scale, offset, res) {
+  cropExtent <- ext(
+    xmin(regionExtent) + 360, xmax(regionExtent) + 360,
+    ymin(regionExtent), ymax(regionExtent)
+  )
+  precipRegion <- crop(precipFull, cropExtent)
+  tempRegion <- crop(tempFull, cropExtent)
+  ext(precipRegion) <- regionExtent
+  ext(tempRegion) <- regionExtent
+  regionStack <- c(precipRegion, tempRegion) %>%
+    project(regionCrs, res = res, method = "bilinear") %>%
+    mask(vect(outline))
+  names(regionStack) <- c("precip", "temp")
+  precipData <- as.data.frame(
+    regionStack, xy = TRUE, na.rm = TRUE
+  ) %>%
+    filter(precip >= 0.5) %>%
+    mutate(
+      x = x * scale + offset[1],
+      y = y * scale + offset[2],
+      tileWidth = res * scale * 1.05,
+      tileHeight = res * scale * 1.05,
+      precipClass = case_when(
+        temp < 1 & precip < 2.5 ~ "Snow 0.5~2.5",
+        temp < 1 & precip < 5 ~ "Snow 2.5~5",
+        temp < 1 & precip < 10 ~ "Snow 5~10",
+        temp < 1 & precip < 20 ~ "Snow 10~20",
+        temp < 1 ~ "Snow ≥20",
+        temp < 3 & precip < 10 ~ "Sleet 0.5~10",
+        temp < 3 ~ "Sleet ≥10",
+        precip < 10 ~ "Rain 0.5~10",
+        precip < 25 ~ "Rain 10~25",
+        precip < 50 ~ "Rain 25~50",
+        precip < 100 ~ "Rain 50~100",
+        TRUE ~ "Rain ≥100"
+      ),
+      precipClass = factor(precipClass, levels = c(
+        "Rain 0.5~10", "Rain 10~25", "Rain 25~50",
+        "Rain 50~100", "Rain ≥100",
+        "Sleet 0.5~10", "Sleet ≥10",
+        "Snow 0.5~2.5", "Snow 2.5~5", "Snow 5~10",
+        "Snow 10~20", "Snow ≥20"
+      ))
+    )
+  tempData <- as.data.frame(
+    regionStack[["temp"]], xy = TRUE, na.rm = TRUE
+  ) %>%
+    rename(temp = last_col()) %>%
+    mutate(
+      x = x * scale + offset[1],
+      y = y * scale + offset[2]
+    )
+  list(precip = precipData, temp = tempData)
+}
+dataConus <- makeRegionData(
+  conusExtent, mapCrs, outlineConus, 1, c(0, 0), 5000
+)
+dataAlaska <- makeRegionData(
+  alaskaExtent, alaskaCrs, outlineAlaska,
+  alaskaScale, alaskaOffset, 6000
+)
+dataHawaii <- makeRegionData(
+  hawaiiExtent, hawaiiCrs, outlineHawaii,
+  hawaiiScale, hawaiiOffset, 2500
+)
+precipData <- bind_rows(
+  dataConus$precip, dataAlaska$precip, dataHawaii$precip
+)
+tempData <- bind_rows(
+  dataConus$temp, dataAlaska$temp, dataHawaii$temp
+)
 classColors <- c(
   "Rain 0.5~10" = "#4fd44a", "Rain 10~25" = "#079c2b",
   "Rain 25~50" = "#2f8fff", "Rain 50~100" = "#0000d6",
@@ -202,36 +340,34 @@ classColors <- c(
   "Snow 2.5~5" = "#a8a8a8", "Snow 5~10" = "#7d7d7d",
   "Snow 10~20" = "#3d3d3d", "Snow ≥20" = "#4b1fd6"
 )
-tempData <- as.data.frame(
-  precipStack[["temp"]], xy = TRUE, na.rm = TRUE
-) %>%
-  rename(temp = last_col())
 
 legendData <- tibble(
   groupName = c(rep("Rain", 5), rep("Sleet", 2), rep("Snow", 5)),
   levelLabel = c(
-    "0.5~10", "10~25", "25~50", "50~100", "≥100",
-    "0.5~10", "≥10",
-    "0.5~2.5", "2.5~5", "5~10", "10~20", "≥20"
+    "0.5~10", "10~25", "25~50", "50~100", "100+",
+    "0.5~10", "10+",
+    "0.5~2.5", "2.5~5", "5~10", "10~20", "20+"
   ),
   className = c(
-    "Rain 0.5~10", "Rain 10~25", "Rain 25~50", "Rain 50~100", "Rain ≥100",
+    "Rain 0.5~10", "Rain 10~25", "Rain 25~50",
+    "Rain 50~100", "Rain ≥100",
     "Sleet 0.5~10", "Sleet ≥10",
-    "Snow 0.5~2.5", "Snow 2.5~5", "Snow 5~10", "Snow 10~20", "Snow ≥20"
+    "Snow 0.5~2.5", "Snow 2.5~5", "Snow 5~10",
+    "Snow 10~20", "Snow ≥20"
   ),
   colIndex = c(rep(1, 5), rep(2, 2), rep(3, 5)),
   rowIndex = c(1:5, 1:2, 1:5)
 ) %>%
   mutate(
-    tileX = -2450000 + (colIndex - 1) * 620000,
-    tileY = -1250000 - (rowIndex - 1) * 135000,
+    tileX = 920000 + (colIndex - 1) * 620000,
+    tileY = -1700000 - (rowIndex - 1) * 105000,
     textX = tileX + 115000,
     tileColor = classColors[className]
   )
 legendHeader <- tibble(
   groupName = c("Rain", "Sleet", "Snow"),
-  headerX = -2450000 + (1:3 - 1) * 620000,
-  headerY = -1100000
+  headerX = 920000 + (1:3 - 1) * 620000,
+  headerY = -1620000
 )
 
 cityData <- tibble(
@@ -265,34 +401,48 @@ cityData <- tibble(
 cityCoords <- st_coordinates(cityData) %>%
   as_tibble() %>%
   rename(cityX = X, cityY = Y) %>%
-  bind_cols(cityData %>% st_drop_geometry()) %>%
-  mutate(
-labelX = cityX,
-    labelY = cityY
-  )
+  bind_cols(cityData %>% st_drop_geometry())
 
 p <- ggplot() +
   annotation_raster(
-    basemapImage,
-    xmin = basemapExtent[1], xmax = basemapExtent[2],
-    ymin = basemapExtent[3], ymax = basemapExtent[4],
-    interpolate = F
+    basemapConus$image,
+    xmin = extentConus[1], xmax = extentConus[2],
+    ymin = extentConus[3], ymax = extentConus[4],
+    interpolate = FALSE
   ) +
-  geom_raster(
+  annotation_raster(
+    basemapAlaska$image,
+    xmin = extentAlaska[1], xmax = extentAlaska[2],
+    ymin = extentAlaska[3], ymax = extentAlaska[4],
+    interpolate = FALSE
+  ) +
+  annotation_raster(
+    basemapHawaii$image,
+    xmin = extentHawaii[1], xmax = extentHawaii[2],
+    ymin = extentHawaii[3], ymax = extentHawaii[4],
+    interpolate = FALSE
+  ) +
+  geom_tile(
     data = precipData,
-    aes(x = x, y = y, fill = precipClass), alpha = 0.4
+    aes(
+      x = x, y = y, fill = precipClass,
+      width = tileWidth, height = tileHeight
+    ),
+    alpha = 0.45
   ) +
   scale_fill_manual(values = classColors, guide = "none") +
-  geom_sf(data = state, fill = NA, color = "#b5b5b5",
-          linewidth = 0.2) +
+  geom_sf(
+    data = statePlot, fill = NA, color = "#b5b5b5",
+    linewidth = 0.2
+  ) +
   geom_contour(
-    data = tempData,
+    data = dataConus$temp,
     aes(x = x, y = y, z = temp),
     breaks = 0, color = "#d7301f", linewidth = 0.35,
     linetype = "dashed"
   ) +
   geom_sf(
-    data = usOutline, fill = NA, color = "#666666",
+    data = outlinePlot, fill = NA, color = "#666666",
     linewidth = 0.35
   ) +
   geom_point(
@@ -301,19 +451,26 @@ p <- ggplot() +
   ) +
   geom_text(
     data = cityCoords,
-    aes(x = labelX, y = labelY, label = cityName),
+    aes(x = cityX, y = cityY, label = cityName),
     size = 3.4, vjust = -0.9
   ) +
   annotate(
+    "text", x = -2170000, y = -2300000,
+    label = "Alaska", size = 4
+  ) +
+  annotate(
+    "text", x = -1200000, y = -2300000,
+    label = "Hawaii", size = 4
+  ) +
+  annotate(
     "rect",
-    xmin = -2600000, xmax = -700000,
-    ymin = -1950000, ymax = -900000,
+    xmin = 720000, xmax = 2620000,
+    ymin = -2320000, ymax = -1400000,
     fill = "white", alpha = 0.88, color = "#cccccc"
   ) +
   annotate(
-    "text", x = -2550000, y = -980000, hjust = 0,
-    label = "24-hour precipitation (mm)",
-    size = 4.2, 
+    "text", x = 770000, y = -1500000, hjust = 0,
+    label = "24-hour precipitation (mm)", size = 4.2
   ) +
   geom_text(
     data = legendHeader,
@@ -323,7 +480,7 @@ p <- ggplot() +
   geom_tile(
     data = legendData,
     aes(x = tileX, y = tileY, fill = className),
-    width = 170000, height = 105000, alpha = 0.4
+    width = 170000, height = 90000, alpha = 0.45
   ) +
   geom_text(
     data = legendData,
@@ -332,7 +489,7 @@ p <- ggplot() +
   ) +
   coord_sf(
     crs = mapCrs,
-    xlim = c(-2650000, 2650000), ylim = c(-2000000, 1600000),
+    xlim = c(-2650000, 2650000), ylim = c(-2400000, 1600000),
     expand = FALSE
   ) +
   labs(
@@ -343,7 +500,8 @@ p <- ggplot() +
       sprintf("%02d", initCycle), " UTC run)"
     ),
     caption = paste(
-      "Basemap: U.S. state boundaries + WorldClim hillshade |",
+      "Alaska and Hawaii shown as insets, not to scale |",
+      "DEM hillshade: WorldClim elevation |",
       "Precipitation / temperature: NOAA GFS 0.25 deg |",
       "Red dashed line: 0 C isotherm"
     )
