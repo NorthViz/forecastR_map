@@ -19,40 +19,192 @@ cache_key <- function(
   sprintf("%08x", as.integer(hash))
 }
 
+# ---- download progress ----
+# A progress session spans one map call: a header message naming the
+# region and valid window, a bar ticking once per downloaded (or
+# cached) file, and a closing summary. Controlled by the `progress`
+# argument of the map functions and the `forecastRmap.progress`
+# option; no extra dependency beyond utils::txtProgressBar.
+
+.progress <- new.env(parent = emptyenv())
+.progress$active <- FALSE
+.progress$enabled <- FALSE
+.progress$total <- 0
+.progress$done <- 0
+.progress$downloaded <- 0
+.progress$cached <- 0
+.progress$bar <- NULL
+
+progress_enabled <- function(
+  progress = TRUE) {
+  isTRUE(progress) && isTRUE(getOption("forecastRmap.progress", TRUE))
+}
+
+progress_begin <- function(
+  enabled,
+  header = NULL) {
+  .progress$active <- TRUE
+  .progress$enabled <- isTRUE(enabled)
+  .progress$total <- 0
+  .progress$done <- 0
+  .progress$downloaded <- 0
+  .progress$cached <- 0
+  .progress$bar <- NULL
+  if (.progress$enabled && !is.null(header)) {
+    message(header)
+  }
+  invisible(NULL)
+}
+
+progress_add_total <- function(
+  n) {
+  if (!.progress$active || n <= 0) {
+    return(invisible(NULL))
+  }
+  .progress$total <- .progress$total + n
+  if (.progress$enabled) {
+    if (!is.null(.progress$bar)) {
+      close(.progress$bar)
+    }
+    .progress$bar <- utils::txtProgressBar(
+      min = 0, max = .progress$total, initial = .progress$done,
+      style = 3, file = stderr())
+  }
+  invisible(NULL)
+}
+
+progress_tick <- function(
+  cached = FALSE) {
+  if (!.progress$active) {
+    return(invisible(NULL))
+  }
+  .progress$done <- .progress$done + 1
+  if (cached) {
+    .progress$cached <- .progress$cached + 1
+  } else {
+    .progress$downloaded <- .progress$downloaded + 1
+  }
+  if (.progress$enabled && !is.null(.progress$bar)) {
+    utils::setTxtProgressBar(
+      .progress$bar, min(.progress$done, .progress$total))
+  }
+  invisible(NULL)
+}
+
+progress_note <- function(
+  text) {
+  if (.progress$active && .progress$enabled) {
+    message(text)
+  }
+  invisible(NULL)
+}
+
+progress_end <- function() {
+  if (!.progress$active) {
+    return(invisible(NULL))
+  }
+  if (!is.null(.progress$bar)) {
+    close(.progress$bar)
+    .progress$bar <- NULL
+  }
+  if (.progress$enabled && .progress$done > 0) {
+    message(sprintf(
+      "Done: %d file(s) downloaded, %d from cache.",
+      .progress$downloaded, .progress$cached))
+  }
+  .progress$active <- FALSE
+  invisible(NULL)
+}
+
+# Classify a curl failure so callers can tell a network problem (TLS
+# reset, DNS, connect timeout: retrying the same host is pointless,
+# switch source) from a missing file (HTTP 404: date/cycle not
+# published) and from other errors.
+classify_download_error <- function(
+  detail) {
+  if (grepl("HTTP error 404|HTTP/[^ ]* 404", detail)) {
+    "not_found"
+  } else if (grepl(
+    paste0(
+      "SSL|TLS|Could not resolve|Failed to connect|Connection refused|",
+      "Connection reset|Connection timed out|timed out|Timeout|",
+      "Empty reply|Recv failure|Send failure|Network is unreachable|",
+      "Couldn't connect|unable to connect"),
+    detail, ignore.case = TRUE)) {
+    "network"
+  } else {
+    "other"
+  }
+}
+
+download_error <- function(
+  label,
+  url,
+  detail,
+  kind = classify_download_error(detail)) {
+  structure(
+    list(
+      message = sprintf(
+        "Failed to download %s from %s (%s).",
+        label, substr(url, 1, 160), detail),
+      call = NULL, kind = kind, url = url, label = label,
+      detail = detail),
+    class = c("forecastRmap_download_error", "error", "condition"))
+}
+
 download_cached <- function(
   url,
   subdir,
   ext,
   min_size = 2000,
-  label = "data") {
+  label = "data",
+  range = NULL,
+  quiet_tick = FALSE) {
+  key_text <- if (is.null(range)) url else paste0(url, "#", range)
   path <- file.path(
     cache_dir(subdir),
-    paste0(cache_key(url), ".", ext))
+    paste0(cache_key(key_text), ".", ext))
   if (file.exists(path) && file.info(path)$size >= min_size) {
+    if (!quiet_tick) {
+      progress_tick(cached = TRUE)
+    }
     return(path)
   }
   tmp <- paste0(path, ".tmp")
   status <- NULL
-  for (attempt in 1:5) {
-    handle <- curl::new_handle()
-    if (file.exists(tmp) && file.info(tmp)$size > 0) {
+  # Network failures fail fast: the caller switches to the backup
+  # source instead of burning half a minute retrying a dead host.
+  max_attempts <- 3
+  for (attempt in seq_len(max_attempts)) {
+    handle <- curl::new_handle(connecttimeout = 20)
+    if (!is.null(range)) {
+      curl::handle_setopt(handle, range = range)
+      unlink(tmp)
+    } else if (file.exists(tmp) && file.info(tmp)$size > 0) {
       curl::handle_setopt(
         handle, resume_from_large = file.info(tmp)$size)
     }
     status <- tryCatch(
-      curl::curl_download(url, tmp, quiet = TRUE, handle = handle,
-                          mode = "ab"),
+      curl::curl_download(
+        url, tmp, quiet = TRUE, handle = handle,
+        mode = if (is.null(range)) "ab" else "wb"),
       error = function(e) e)
     if (!inherits(status, "error") && file.exists(tmp) &&
         file.info(tmp)$size >= min_size && valid_download(tmp, ext)) {
       break
     }
-    if (inherits(status, "error") &&
-        grepl("HTTP error 404", conditionMessage(status))) {
+    if (inherits(status, "error")) {
+      kind <- classify_download_error(conditionMessage(status))
+      if (kind %in% c("network", "not_found")) {
+        break
+      }
+    } else {
+      # HTTP success but empty/invalid body (e.g. NOMADS subset with
+      # no overlap): retrying the same URL will not help.
       break
     }
-    if (attempt < 5) {
-      Sys.sleep(3 * attempt)
+    if (attempt < max_attempts) {
+      Sys.sleep(2 * attempt)
     }
   }
   if (inherits(status, "error") || !file.exists(tmp) ||
@@ -63,13 +215,12 @@ download_cached <- function(
     } else {
       "empty or truncated response"
     }
-    stop(
-      "Failed to download ", label, " from ", substr(url, 1, 160), " (", detail, "). ",
-      "The requested date may be outside the source's valid range, ",
-      "or the server may be temporarily unavailable.",
-      call. = FALSE)
+    stop(download_error(label, url, detail))
   }
   file.rename(tmp, path)
+  if (!quiet_tick) {
+    progress_tick(cached = FALSE)
+  }
   path
 }
 
@@ -120,7 +271,7 @@ normalise_raster <- function(
   if (terra::crs(raster) == "") {
     terra::crs(raster) <- "EPSG:4326"
   }
-  if (!terra::is.lonlat(raster)) {
+  if (!suppressWarnings(terra::is.lonlat(raster))) {
     raster <- terra::project(raster, "EPSG:4326")
   }
   ext <- terra::ext(raster)

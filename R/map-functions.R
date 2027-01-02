@@ -19,6 +19,8 @@ run_map <- function(
   crs,
   data,
   data_only,
+  resolution,
+  progress,
   title,
   subtitle,
   caption,
@@ -38,7 +40,20 @@ run_map <- function(
       raster <- raster[[1]]
     }
   } else {
-    fetched <- fetch(region_obj, window, cycle, init_time)
+    .gfs_state$used_aws <- FALSE
+    progress_begin(
+      progress_enabled(progress),
+      sprintf(
+        "Downloading %s for %s | valid %s | date %s (default is tomorrow when `date` is not set)",
+        spec$title, region_obj$label, window_label(window),
+        format(window$date, "%Y-%m-%d")))
+    fetched <- tryCatch(
+      fetch(region_obj, window, cycle, init_time, resolution),
+      error = function(e) {
+        progress_end()
+        stop(e)
+      })
+    progress_end()
     raster <- fetched$raster
     source_label <- fetched$source
     cycle_label <- fetched$cycle
@@ -87,15 +102,22 @@ gfs_fetch <- function(
   variable,
   level,
   agg,
-  convert = identity,
-  source_label = "NOAA GFS 0.25\u00b0 forecast") {
-  function(region_obj, window, cycle, init_time) {
+  convert = identity) {
+  function(region_obj, window, cycle, init_time, resolution) {
     init <- resolve_init(window, cycle, init_time)
+    spec <- gfs_resolution_spec(resolution)
+    progress_note(sprintf(
+      "Source: NOAA GFS %s, cycle %s UTC, resolution %s (%.2f\u00b0); NOMADS first, AWS Open Data backup if unreachable.",
+      variable, format(init, "%Y-%m-%d %H", tz = "UTC"),
+      spec$name, spec$degrees))
+    raster <- gfs_daily(
+      variable, level, window, init, region_obj$bbox,
+      agg = agg, convert = convert, resolution = resolution)
     list(
-      raster = gfs_daily(
-        variable, level, window, init, region_obj$bbox,
-        agg = agg, convert = convert),
-      source = source_label,
+      raster = raster,
+      source = sprintf(
+        "NOAA GFS %.2f\u00b0 forecast (%s)%s",
+        spec$degrees, variable, gfs_source_suffix()),
       cycle = sprintf(
         "GFS cycle %s UTC", format(init, "%Y-%m-%d %H", tz = "UTC")))
   }
@@ -108,7 +130,7 @@ gfs_fetch <- function(
 #'
 #' @details Definition: total precipitation (rain plus melted snow)
 #'   over the 24-hour window, in mm (1 kg/m^2 = 1 mm). Source
-#'   variable: GFS `APCP` at the surface on the 0.25 degree grid,
+#'   variable: GFS `APCP` at the surface on the grid chosen by `resolution`,
 #'   summed from 6-hour accumulation buckets with overlap weights when
 #'   the window is offset from the cycle grid. Totals below 0.1 mm are
 #'   treated as no precipitation and left blank. Fixed legend breaks
@@ -126,7 +148,7 @@ gfs_fetch <- function(
 #'   possible and the amount is drawn unclassified.
 #'
 #'   This is a model forecast field, not observed precipitation;
-#'   convective detail below 0.25 degree resolution is not resolved
+#'   convective detail below the grid resolution is not resolved
 #'   and small totals are not meaningful. Valid range and caching are
 #'   as for [map_temperature()].
 #' @inheritParams map_temperature
@@ -160,7 +182,9 @@ gfs_fetch <- function(
 #' @references NOAA Global Forecast System (GFS),
 #'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
 #'   through the NOMADS GRIB filter,
-#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>, with
+#'   the AWS Open Data mirror as backup,
+#'   <https://registry.opendata.aws/noaa-gfs-bdp-pds/>.
 #'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
 #'   via the rnaturalearth package,
 #'   <https://docs.ropensci.org/rnaturalearth/>.
@@ -187,26 +211,39 @@ map_precipitation <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   classified = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
   legend <- match.arg(legend)
   clip <- match.arg(clip)
-  fetch <- function(region_obj, window, cycle, init_time) {
+  fetch <- function(region_obj, window, cycle, init_time, resolution) {
     init <- resolve_init(window, cycle, init_time)
+    spec <- gfs_resolution_spec(resolution)
+    progress_note(sprintf(
+      "Source: NOAA GFS APCP, cycle %s UTC, resolution %s (%.2f\u00b0); NOMADS first, AWS Open Data backup if unreachable.",
+      format(init, "%Y-%m-%d %H", tz = "UTC"), spec$name,
+      spec$degrees))
     amount <- gfs_daily(
-      "APCP", "surface", window, init, region_obj$bbox, agg = "sum6")
+      "APCP", "surface", window, init, region_obj$bbox, agg = "sum6",
+      resolution = resolution)
     amount[amount < 0.1] <- NA
     out <- list(
       raster = amount,
-      source = "NOAA GFS 0.25\u00b0 forecast (APCP)",
+      source = sprintf(
+        "NOAA GFS %.2f\u00b0 forecast (APCP)%s", spec$degrees,
+        gfs_source_suffix()),
       cycle = sprintf(
         "GFS cycle %s UTC", format(init, "%Y-%m-%d %H", tz = "UTC")))
     if (classified && legend == "discrete") {
       temp <- gfs_daily(
         "TMP", "2_m_above_ground", window, init, region_obj$bbox,
-        agg = "mean", convert = to_celsius)
+        agg = "mean", convert = to_celsius, resolution = resolution)
+      out$source <- sprintf(
+        "NOAA GFS %.2f\u00b0 forecast (APCP)%s", spec$degrees,
+        gfs_source_suffix())
       temp <- terra::resample(temp, amount, method = "bilinear")
       bins <- indicator_scales$precipitation$breaks
       amount_bin <- terra::classify(
@@ -245,7 +282,7 @@ map_precipitation <- function(
 #'
 #' @details Definition: air temperature at 2 m above ground, in degrees
 #'   Celsius. Source variable: GFS `TMP` at level `2_m_above_ground`
-#'   on the 0.25 degree grid, converted from kelvin when needed,
+#'   on the grid chosen by `resolution`, converted from kelvin when needed,
 #'   sampled every 3 hours across the 24-hour window (8 samples;
 #'   beyond forecast hour 120 the available GFS output steps are used)
 #'   and aggregated as mean, maximum or minimum according to `stat`.
@@ -261,6 +298,21 @@ map_precipitation <- function(
 #'   instead of drawing a map. Downloads are cached under
 #'   `tools::R_user_dir("forecastRmap", "cache")`, so repeating a map
 #'   does not re-download.
+#'
+#'   Download source: fields come from the NOMADS GRIB filter, which
+#'   subsets by variable, level and bounding box. If NOMADS cannot be
+#'   reached (network or TLS failure, which happens on some networks
+#'   even when the date is valid) or a field is missing there, the
+#'   same GFS field is fetched automatically from the AWS Open Data
+#'   mirror (`noaa-gfs-bdp-pds`) using its `.idx` index and an HTTP
+#'   range request for just the one GRIB message needed; the switch
+#'   is announced in the progress messages and the caption then reads
+#'   `"via AWS Open Data (Plan B)"`. Once a host proves unreachable,
+#'   later fields in the session skip it. If both sources fail, the
+#'   error says whether it was a network problem or a missing
+#'   field/date problem. Advanced users can point the two sources
+#'   elsewhere with `options(forecastRmap.gfs_nomads_base = ...)` and
+#'   `options(forecastRmap.gfs_aws_base = ...)`.
 #'
 #'   No hillshade is ever added by the `map_*()` functions; use
 #'   [add_hillshade()] on the finished plot if wanted.
@@ -282,6 +334,16 @@ map_precipitation <- function(
 #'     display, although Natural Earth lists them as separate
 #'     geounits. Unknown names error with near-match suggestions;
 #'     ambiguous names error asking for an ISO code.
+#'   * A first-level admin unit (state, province or region) by
+#'     English name (`"California"`, `"Shandong"`), ISO 3166-2 code
+#'     (`"US-CA"`, `"CN-SD"`) or Chinese name with or without the
+#'     province/city suffix (`"山东"` or `"山东省"` for
+#'     Shandong, `"北京"` for Beijing). Country matching wins first, so
+#'     `"CA"` is Canada and `"Georgia"` is the country; use the
+#'     ISO 3166-2 code for the US state. Ambiguous unit names error
+#'     listing the candidates with their countries; use the
+#'     ISO 3166-2 code to disambiguate. The map label reads e.g.
+#'     `"California, United States of America"`.
 #'   * A named numeric bounding box of length 4 in degrees, exactly
 #'     `c(xmin = , ymin = , xmax = , ymax = )`, e.g.
 #'     `c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)`.
@@ -290,7 +352,15 @@ map_precipitation <- function(
 #'
 #'   Country boundaries and first-level admin boundaries (states,
 #'   provinces) come from Natural Earth at scale 10 via rnaturalearth;
-#'   admin-1 lines are drawn when available for the country.
+#'   admin-1 lines are drawn when available for the country. Name and
+#'   code lists: ISO 3166 country codes,
+#'   <https://www.iso.org/iso-3166-country-codes.html>; ISO 3166-2
+#'   subdivision codes, <https://www.iso.org/iso-3166-country-codes.html>
+#'   (see also the Wikipedia list of ISO 3166-2 codes per country);
+#'   the exact names this package matches are the Natural Earth
+#'   admin-0/admin-1 names, browsable via
+#'   `rnaturalearth::ne_countries()` and `rnaturalearth::ne_states()`,
+#'   documented at <https://docs.ropensci.org/rnaturalearth/>.
 #' @param date Valid date the map describes (not the model run date):
 #'   a single `Date` or a character string `"YYYY-MM-DD"`, e.g.
 #'   `date = "2027-01-03"`. Default `Sys.Date() + 1` (tomorrow). The
@@ -367,6 +437,30 @@ map_precipitation <- function(
 #'   `date`, `tz`, `cycle` and `init_time` do not affect the values.
 #' @param data_only Logical scalar, default `FALSE`. `TRUE` returns
 #'   the underlying raster instead of building a plot (see Value).
+#' @param resolution Character scalar, GFS download resolution:
+#'   `"medium"` (default) is the 0.5 degree grid, `"high"` the
+#'   0.25 degree grid and `"low"` the 1 degree grid. The default is
+#'   deliberately moderate: for a United States temperature field,
+#'   one forecast hour downloads roughly 170 kB at `"high"`, 45 kB
+#'   at `"medium"` and 11 kB at `"low"` from NOMADS, so a daily map
+#'   (8 samples) is about four times smaller at the default than at
+#'   `"high"`. Set `resolution = "high"` explicitly when fine detail
+#'   matters (small regions, coastlines, precipitation); `"low"`
+#'   suits global overviews and slow networks. Only affects GFS
+#'   downloads; ignored for CAMS (PM2.5/PM10/UV), GFWED fire weather
+#'   and local `data`. The resolution actually used is named in the
+#'   map caption, e.g. `"NOAA GFS 0.50° forecast (TMP)"`.
+#' @param progress Logical scalar, default `TRUE`: while downloading,
+#'   show a header message naming the indicator, region, valid date
+#'   and window (the default `date` is tomorrow, and the header says
+#'   so), a source line naming the variable, GFS cycle and
+#'   resolution, a progress bar ticking once per file (cache hits
+#'   count and are reported as such), and a closing summary of files
+#'   downloaded versus taken from cache. Source switches to the AWS
+#'   backup are announced here too. `progress = FALSE` silences all
+#'   of it for one call; `options(forecastRmap.progress = FALSE)`
+#'   silences it for the session. No messages are shown for local
+#'   `data`.
 #' @param title,subtitle,caption Character scalars or `NULL`
 #'   (default). `NULL` builds labels from the indicator, region, valid
 #'   window, source and cycle, e.g. title `"Air temperature at 2 m
@@ -397,7 +491,9 @@ map_precipitation <- function(
 #' @references NOAA Global Forecast System (GFS),
 #'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
 #'   through the NOMADS GRIB filter,
-#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>, with
+#'   the AWS Open Data mirror as backup,
+#'   <https://registry.opendata.aws/noaa-gfs-bdp-pds/>.
 #'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
 #'   via the rnaturalearth package,
 #'   <https://docs.ropensci.org/rnaturalearth/>.
@@ -409,6 +505,9 @@ map_precipitation <- function(
 #'                 date = "2027-01-03", legend = "continuous")
 #' map_temperature(region = "global") +
 #'   ggplot2::theme(legend.position = "bottom")
+#' map_temperature(region = "California", tz = "America/Los_Angeles")
+#' map_temperature(region = "FRA", resolution = "high")
+#' map_temperature(progress = FALSE)
 #' raster <- map_temperature(data_only = TRUE)
 #' }
 #' @export
@@ -428,16 +527,17 @@ map_temperature <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
   stat <- match.arg(stat)
   run_map(
     "temperature",
-    gfs_fetch("TMP", "2_m_above_ground", stat, convert = to_celsius,
-              source_label = "NOAA GFS 0.25\u00b0 forecast (TMP)"),
+    gfs_fetch("TMP", "2_m_above_ground", stat, convert = to_celsius),
     region, date, tz, cycle, init_time, match.arg(legend), breaks,
-    limits, transform, buffer, match.arg(clip), crs, data, data_only,
+    limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
     title, subtitle, caption,
     title_suffix = switch(
       stat, mean = " (daily mean)", max = " (daily maximum)",
@@ -453,7 +553,7 @@ map_temperature <- function(
 #'   dew point temperature (`DPT`, also written Td) is the temperature
 #'   to which air at 2 m must cool to saturate, in degrees Celsius.
 #'   Source variables: GFS `RH` and `DPT` at level `2_m_above_ground`
-#'   on the 0.25 degree grid, sampled every 3 hours across the window.
+#'   on the grid chosen by `resolution`, sampled every 3 hours across the window.
 #'   Relative humidity is aggregated as the daily mean, or the daily
 #'   minimum with `stat = "min"` (relevant for fire danger and plant
 #'   water stress); dew point is always the daily mean and `stat` is
@@ -489,7 +589,9 @@ map_temperature <- function(
 #' @references NOAA Global Forecast System (GFS),
 #'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
 #'   through the NOMADS GRIB filter,
-#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>, with
+#'   the AWS Open Data mirror as backup,
+#'   <https://registry.opendata.aws/noaa-gfs-bdp-pds/>.
 #'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
 #'   via the rnaturalearth package,
 #'   <https://docs.ropensci.org/rnaturalearth/>.
@@ -517,6 +619,8 @@ map_humidity <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
@@ -525,20 +629,18 @@ map_humidity <- function(
   if (variable == "relative") {
     run_map(
       "relative_humidity",
-      gfs_fetch("RH", "2_m_above_ground", stat,
-                source_label = "NOAA GFS 0.25\u00b0 forecast (RH)"),
+      gfs_fetch("RH", "2_m_above_ground", stat),
       region, date, tz, cycle, init_time, match.arg(legend), breaks,
-      limits, transform, buffer, match.arg(clip), crs, data, data_only,
+      limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
       title, subtitle, caption,
       title_suffix = if (stat == "min") " (daily minimum)" else
         " (daily mean)")
   } else {
     run_map(
       "dew_point",
-      gfs_fetch("DPT", "2_m_above_ground", "mean", convert = to_celsius,
-                source_label = "NOAA GFS 0.25\u00b0 forecast (DPT)"),
+      gfs_fetch("DPT", "2_m_above_ground", "mean", convert = to_celsius),
       region, date, tz, cycle, init_time, match.arg(legend), breaks,
-      limits, transform, buffer, match.arg(clip), crs, data, data_only,
+      limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
       title, subtitle, caption, title_suffix = " (daily mean)")
   }
 }
@@ -550,7 +652,7 @@ map_humidity <- function(
 #' @details Definition: wind speed at 10 m above ground, in m/s, with
 #'   arrows showing the direction the wind blows towards. Source
 #'   variables: GFS `UGRD` (eastward) and `VGRD` (northward) at level
-#'   `10_m_above_ground` on the 0.25 degree grid, sampled every
+#'   `10_m_above_ground` on the grid chosen by `resolution`, sampled every
 #'   3 hours; the components are averaged over the window first, speed
 #'   is the magnitude of the mean vector and arrows follow it.
 #'   Averaging components first understates speed when the direction
@@ -558,7 +660,7 @@ map_humidity <- function(
 #'   on a coarse grid where speed exceeds 0.5 m/s, with length scaled
 #'   by speed. Fixed legend breaks are 0, 2, 4, 6, 8, 10, 14, 18, 24,
 #'   32 m/s. Model forecast field, not station observations; terrain
-#'   channelling below 0.25 degree resolution is not resolved. Valid
+#'   channelling below the grid resolution is not resolved. Valid
 #'   range and caching are as for [map_temperature()].
 #'
 #'   With local `data`, the first raster layer (or the supplied
@@ -591,7 +693,9 @@ map_humidity <- function(
 #' @references NOAA Global Forecast System (GFS),
 #'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
 #'   through the NOMADS GRIB filter,
-#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>, with
+#'   the AWS Open Data mirror as backup,
+#'   <https://registry.opendata.aws/noaa-gfs-bdp-pds/>.
 #'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
 #'   via the rnaturalearth package,
 #'   <https://docs.ropensci.org/rnaturalearth/>.
@@ -617,19 +721,30 @@ map_wind <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   arrows = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
-  fetch <- function(region_obj, window, cycle, init_time) {
+  fetch <- function(region_obj, window, cycle, init_time, resolution) {
     init <- resolve_init(window, cycle, init_time)
+    spec <- gfs_resolution_spec(resolution)
+    progress_note(sprintf(
+      "Source: NOAA GFS UGRD/VGRD, cycle %s UTC, resolution %s (%.2f\u00b0); NOMADS first, AWS Open Data backup if unreachable.",
+      format(init, "%Y-%m-%d %H", tz = "UTC"), spec$name,
+      spec$degrees))
     u <- gfs_daily("UGRD", "10_m_above_ground", window, init,
-                   region_obj$bbox, agg = "mean")
+                   region_obj$bbox, agg = "mean",
+                   resolution = resolution)
     v <- gfs_daily("VGRD", "10_m_above_ground", window, init,
-                   region_obj$bbox, agg = "mean")
+                   region_obj$bbox, agg = "mean",
+                   resolution = resolution)
     list(
       raster = sqrt(u^2 + v^2),
-      source = "NOAA GFS 0.25\u00b0 forecast (UGRD/VGRD)",
+      source = sprintf(
+        "NOAA GFS %.2f\u00b0 forecast (UGRD/VGRD)%s", spec$degrees,
+        gfs_source_suffix()),
       cycle = sprintf(
         "GFS cycle %s UTC", format(init, "%Y-%m-%d %H", tz = "UTC")),
       arrows_uv = if (arrows) list(u = u, v = v) else NULL)
@@ -637,7 +752,8 @@ map_wind <- function(
   run_map(
     "wind", fetch, region, date, tz, cycle, init_time,
     match.arg(legend), breaks, limits, transform, buffer,
-    match.arg(clip), crs, data, data_only, title, subtitle, caption,
+    match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
+    title, subtitle, caption,
     title_suffix = " (daily mean)")
 }
 #' Map downward shortwave radiation at the surface (daily total)
@@ -677,7 +793,9 @@ map_wind <- function(
 #' @references NOAA Global Forecast System (GFS),
 #'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
 #'   through the NOMADS GRIB filter,
-#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>, with
+#'   the AWS Open Data mirror as backup,
+#'   <https://registry.opendata.aws/noaa-gfs-bdp-pds/>.
 #'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
 #'   via the rnaturalearth package,
 #'   <https://docs.ropensci.org/rnaturalearth/>.
@@ -702,16 +820,17 @@ map_solar_radiation <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
   run_map(
     "solar_radiation",
     gfs_fetch("DSWRF", "surface", "mean6",
-              convert = function(r) r * 0.0864,
-              source_label = "NOAA GFS 0.25\u00b0 forecast (DSWRF)"),
+              convert = function(r) r * 0.0864),
     region, date, tz, cycle, init_time, match.arg(legend), breaks,
-    limits, transform, buffer, match.arg(clip), crs, data, data_only,
+    limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
     title, subtitle, caption, title_suffix = " (daily total)")
 }
 #' Map daily maximum UV index
@@ -786,10 +905,12 @@ map_uv_index <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
-  fetch <- function(region_obj, window, cycle, init_time) {
+  fetch <- function(region_obj, window, cycle, init_time, resolution) {
     sampled <- cams_daily("uv_index", window, region_obj$bbox, "max")
     list(
       raster = sampled$raster,
@@ -801,7 +922,8 @@ map_uv_index <- function(
   run_map(
     "uv_index", fetch, region, date, tz, cycle, init_time,
     match.arg(legend), breaks, limits, transform, buffer,
-    match.arg(clip), crs, data, data_only, title, subtitle, caption,
+    match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
+    title, subtitle, caption,
     title_suffix = " (daily maximum)")
 }
 #' Map volumetric soil moisture content by soil layer
@@ -812,7 +934,7 @@ map_uv_index <- function(
 #' @details Definition: volumetric soil moisture content, the volume
 #'   of water per volume of soil, in m^3/m^3. Source variable: GFS
 #'   `SOILW` in layers 0-0.1, 0.1-0.4, 0.4-1.0 and 1.0-2.0 m below
-#'   ground on the 0.25 degree grid, sampled every 3 hours and
+#'   ground on the grid chosen by `resolution`, sampled every 3 hours and
 #'   averaged over the window. Fixed legend breaks are every
 #'   0.05 m^3/m^3 from 0 to 0.5. Values are the model's soil water
 #'   fraction, not satellite retrievals or in-situ probes; absolute
@@ -844,7 +966,9 @@ map_uv_index <- function(
 #' @references NOAA Global Forecast System (GFS),
 #'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
 #'   through the NOMADS GRIB filter,
-#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>, with
+#'   the AWS Open Data mirror as backup,
+#'   <https://registry.opendata.aws/noaa-gfs-bdp-pds/>.
 #'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
 #'   via the rnaturalearth package,
 #'   <https://docs.ropensci.org/rnaturalearth/>.
@@ -871,16 +995,17 @@ map_soil_moisture <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
   layer <- match.arg(layer)
   run_map(
     "soil_moisture",
-    gfs_fetch("SOILW", soil_level(layer), "mean",
-              source_label = "NOAA GFS 0.25\u00b0 forecast (SOILW)"),
+    gfs_fetch("SOILW", soil_level(layer), "mean"),
     region, date, tz, cycle, init_time, match.arg(legend), breaks,
-    limits, transform, buffer, match.arg(clip), crs, data, data_only,
+    limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
     title, subtitle, caption,
     title_suffix = sprintf(" (%s, daily mean)", layer))
 }
@@ -891,7 +1016,7 @@ map_soil_moisture <- function(
 #'
 #' @details Definition: soil temperature in degrees Celsius. Source
 #'   variable: GFS `TSOIL` in layers 0-0.1, 0.1-0.4, 0.4-1.0 and
-#'   1.0-2.0 m below ground on the 0.25 degree grid, sampled every
+#'   1.0-2.0 m below ground on the grid chosen by `resolution`, sampled every
 #'   3 hours and averaged over the window; kelvin values are detected
 #'   and converted. Fixed legend breaks are every 5 degrees from -20
 #'   to 35. Model field, not soil probe measurements; the surface
@@ -923,7 +1048,9 @@ map_soil_moisture <- function(
 #' @references NOAA Global Forecast System (GFS),
 #'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
 #'   through the NOMADS GRIB filter,
-#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>, with
+#'   the AWS Open Data mirror as backup,
+#'   <https://registry.opendata.aws/noaa-gfs-bdp-pds/>.
 #'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
 #'   via the rnaturalearth package,
 #'   <https://docs.ropensci.org/rnaturalearth/>.
@@ -949,16 +1076,17 @@ map_soil_temperature <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
   layer <- match.arg(layer)
   run_map(
     "soil_temperature",
-    gfs_fetch("TSOIL", soil_level(layer), "mean", convert = to_celsius,
-              source_label = "NOAA GFS 0.25\u00b0 forecast (TSOIL)"),
+    gfs_fetch("TSOIL", soil_level(layer), "mean", convert = to_celsius),
     region, date, tz, cycle, init_time, match.arg(legend), breaks,
-    limits, transform, buffer, match.arg(clip), crs, data, data_only,
+    limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
     title, subtitle, caption,
     title_suffix = sprintf(" (%s, daily mean)", layer))
 }
@@ -1040,12 +1168,14 @@ map_air_quality <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
   pollutant <- match.arg(pollutant)
   variable <- if (pollutant == "pm2.5") "pm2_5" else "pm10"
-  fetch <- function(region_obj, window, cycle, init_time) {
+  fetch <- function(region_obj, window, cycle, init_time, resolution) {
     sampled <- cams_daily(variable, window, region_obj$bbox, "mean")
     list(
       raster = sampled$raster,
@@ -1057,7 +1187,8 @@ map_air_quality <- function(
   run_map(
     pollutant, fetch, region, date, tz, cycle, init_time,
     match.arg(legend), breaks, limits, transform, buffer,
-    match.arg(clip), crs, data, data_only, title, subtitle, caption,
+    match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
+    title, subtitle, caption,
     title_suffix = " (24 h mean)")
 }
 #' Map potential evaporation (daily total)
@@ -1101,7 +1232,9 @@ map_air_quality <- function(
 #' @references NOAA Global Forecast System (GFS),
 #'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
 #'   through the NOMADS GRIB filter,
-#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>, with
+#'   the AWS Open Data mirror as backup,
+#'   <https://registry.opendata.aws/noaa-gfs-bdp-pds/>.
 #'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
 #'   via the rnaturalearth package,
 #'   <https://docs.ropensci.org/rnaturalearth/>.
@@ -1126,16 +1259,17 @@ map_evaporation <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
   run_map(
     "evaporation",
     gfs_fetch("PEVPR", "surface", "mean6",
-              convert = function(r) r * 86400 / 2.45e6,
-              source_label = "NOAA GFS 0.25\u00b0 forecast (PEVPR)"),
+              convert = function(r) r * 86400 / 2.45e6),
     region, date, tz, cycle, init_time, match.arg(legend), breaks,
-    limits, transform, buffer, match.arg(clip), crs, data, data_only,
+    limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
     title, subtitle, caption, title_suffix = " (daily total)")
 }
 
@@ -1143,24 +1277,32 @@ map_evaporation <- function(
 derived_fetch <- function(
   derive,
   source_label) {
-  function(region_obj, window, cycle, init_time) {
+  function(region_obj, window, cycle, init_time, resolution) {
     init <- resolve_init(window, cycle, init_time)
+    spec <- gfs_resolution_spec(resolution)
+    progress_note(sprintf(
+      "Source: NOAA GFS TMP/RH, cycle %s UTC, resolution %s (%.2f\u00b0); NOMADS first, AWS Open Data backup if unreachable.",
+      format(init, "%Y-%m-%d %H", tz = "UTC"), spec$name,
+      spec$degrees))
     offsets <- seq(0, 21, by = 3)
     start_h <- as.numeric(
       difftime(window$start, init, units = "hours"))
     hours <- unique(vapply(start_h + offsets, available_hour, numeric(1)))
+    progress_add_total(2 * length(hours))
     fields <- lapply(hours, function(hour) {
       temp <- to_celsius(gfs_field(
-        "TMP", "2_m_above_ground", hour, init, region_obj$bbox))
+        "TMP", "2_m_above_ground", hour, init, region_obj$bbox,
+        resolution))
       rh <- gfs_field(
-        "RH", "2_m_above_ground", hour, init, region_obj$bbox)
+        "RH", "2_m_above_ground", hour, init, region_obj$bbox,
+        resolution)
       rh <- terra::resample(rh, temp, method = "bilinear")
       derive(temp, rh)
     })
     list(
       raster = terra::app(
         terra::rast(fields), fun = max, na.rm = TRUE),
-      source = source_label,
+      source = paste0(source_label, gfs_source_suffix()),
       cycle = sprintf(
         "GFS cycle %s UTC", format(init, "%Y-%m-%d %H", tz = "UTC")))
   }
@@ -1228,6 +1370,8 @@ map_vpd <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
@@ -1236,7 +1380,7 @@ map_vpd <- function(
     derived_fetch(vpd_raster,
                   "Derived from NOAA GFS TMP/RH"),
     region, date, tz, cycle, init_time, match.arg(legend), breaks,
-    limits, transform, buffer, match.arg(clip), crs, data, data_only,
+    limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
     title, subtitle, caption, title_suffix = " (daily maximum)")
 }
 #' Map heat index (daily maximum apparent temperature)
@@ -1304,6 +1448,8 @@ map_heat_index <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
@@ -1311,7 +1457,7 @@ map_heat_index <- function(
     "heat_index",
     derived_fetch(heat_index_raster, "Derived from NOAA GFS TMP/RH"),
     region, date, tz, cycle, init_time, match.arg(legend), breaks,
-    limits, transform, buffer, match.arg(clip), crs, data, data_only,
+    limits, transform, buffer, match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
     title, subtitle, caption, title_suffix = " (daily maximum)")
 }
 #' Map the Canadian Fire Weather Index System (FWI and components)
@@ -1407,12 +1553,14 @@ map_fire_weather <- function(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL) {
   index <- match.arg(index)
   source <- match.arg(source)
-  fetch <- function(region_obj, window, cycle, init_time) {
+  fetch <- function(region_obj, window, cycle, init_time, resolution) {
     result <- gfwed_daily(index, window$date, region_obj$bbox, source)
     list(
       raster = result$raster,
@@ -1426,7 +1574,8 @@ map_fire_weather <- function(
   run_map(
     index, fetch, region, date, tz, cycle, init_time,
     match.arg(legend), breaks, limits, transform, buffer,
-    match.arg(clip), crs, data, data_only, title, subtitle, caption)
+    match.arg(clip), crs, data, data_only, match.arg(resolution), progress,
+    title, subtitle, caption)
 }
 #' Map your own local data with the forecast map engine
 #'
@@ -1482,6 +1631,16 @@ map_fire_weather <- function(
 #'     display, although Natural Earth lists them as separate
 #'     geounits. Unknown names error with near-match suggestions;
 #'     ambiguous names error asking for an ISO code.
+#'   * A first-level admin unit (state, province or region) by
+#'     English name (`"California"`, `"Shandong"`), ISO 3166-2 code
+#'     (`"US-CA"`, `"CN-SD"`) or Chinese name with or without the
+#'     province/city suffix (`"山东"` or `"山东省"` for
+#'     Shandong, `"北京"` for Beijing). Country matching wins first, so
+#'     `"CA"` is Canada and `"Georgia"` is the country; use the
+#'     ISO 3166-2 code for the US state. Ambiguous unit names error
+#'     listing the candidates with their countries; use the
+#'     ISO 3166-2 code to disambiguate. The map label reads e.g.
+#'     `"California, United States of America"`.
 #'   * A named numeric bounding box of length 4 in degrees, exactly
 #'     `c(xmin = , ymin = , xmax = , ymax = )`, e.g.
 #'     `c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)`.
@@ -1490,7 +1649,15 @@ map_fire_weather <- function(
 #'
 #'   Country boundaries and first-level admin boundaries (states,
 #'   provinces) come from Natural Earth at scale 10 via rnaturalearth;
-#'   admin-1 lines are drawn when available for the country.
+#'   admin-1 lines are drawn when available for the country. Name and
+#'   code lists: ISO 3166 country codes,
+#'   <https://www.iso.org/iso-3166-country-codes.html>; ISO 3166-2
+#'   subdivision codes, <https://www.iso.org/iso-3166-country-codes.html>
+#'   (see also the Wikipedia list of ISO 3166-2 codes per country);
+#'   the exact names this package matches are the Natural Earth
+#'   admin-0/admin-1 names, browsable via
+#'   `rnaturalearth::ne_countries()` and `rnaturalearth::ne_states()`,
+#'   documented at <https://docs.ropensci.org/rnaturalearth/>.
 #' @param legend Character scalar: `"discrete"` (default) draws fixed
 #'   colour classes with a stepped colour bar; `"continuous"` draws a
 #'   smooth gradient colour bar using the same palette anchors and the

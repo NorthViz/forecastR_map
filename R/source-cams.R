@@ -30,6 +30,10 @@ cams_daily <- function(
   values <- numeric(nrow(grid))
   batches <- split(seq_len(nrow(grid)),
                    ceiling(seq_len(nrow(grid)) / 100))
+  progress_note(sprintf(
+    "Source: CAMS via Open-Meteo (%s), %.2f\u00b0 point sampling, %d points in %d batch(es).",
+    variable, spacing, nrow(grid), length(batches)))
+  progress_add_total(length(batches))
   for (batch in batches) {
     Sys.sleep(0.5)
     url <- sprintf(

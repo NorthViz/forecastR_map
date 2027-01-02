@@ -12,7 +12,7 @@ Default \code{11}; title, subtitle, caption and legend text scale
 from it.}
 
 \item{...}{Additional arguments passed to
-\code{\link[ggplot2:ggtheme]{ggplot2::theme_minimal()}}, e.g. \code{base_family = "serif"}.}
+\code{\link[ggplot2:theme_minimal]{ggplot2::theme_minimal()}}, e.g. \code{base_family = "serif"}.}
 }
 \value{
 A ggplot2 \code{theme} object, to add to a plot with \code{+}.

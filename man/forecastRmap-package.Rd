@@ -50,9 +50,14 @@ Every \verb{map_*()} function also accepts local \code{data} instead of
 downloading, and \code{data_only = TRUE} returns the underlying
 \code{terra} raster instead of a plot. Regions may be \code{"global"}, a
 continent, a country ISO code or English name (\code{"CHN"} merges
-Taiwan, Hong Kong and Macao), a named bounding box or an \code{sf}
-polygon; the default region is \code{"USA"} with Alaska/Hawaii
-insets. Boundaries are Natural Earth scale 10 via rnaturalearth.
+Taiwan, Hong Kong and Macao), a state/province name or
+ISO 3166-2 code (\code{"California"}, \code{"US-CA"}, \code{"Shandong"},
+\code{"CN-SD"}), a named bounding box or an \code{sf} polygon; the default
+region is \code{"USA"} with Alaska/Hawaii insets. Boundaries are
+Natural Earth scale 10 via rnaturalearth. Downloads show a
+progress bar with explanatory messages by default
+(\code{progress = FALSE} or \code{options(forecastRmap.progress = FALSE)}
+silences them), and the default valid date is tomorrow.
 }
 }
 
@@ -61,11 +66,14 @@ insets. Boundaries are Natural Earth scale 10 via rnaturalearth.
 Three backends, each with its own valid range; out-of-range dates
 raise a clear error instead of drawing a substitute map.
 \itemize{
-\item NOAA GFS 0.25 degree forecast via the NOMADS GRIB filter
-(precipitation, temperature, humidity, wind, solar radiation,
-soil moisture/temperature, potential evaporation, and the inputs
-for VPD and heat index): roughly the last 10 days to about
-16 days ahead.
+\item NOAA GFS forecast via the NOMADS GRIB filter, with the AWS
+Open Data mirror (\code{noaa-gfs-bdp-pds}) as automatic backup when
+NOMADS is unreachable (precipitation, temperature, humidity,
+wind, solar radiation, soil moisture/temperature, potential
+evaporation, and the inputs for VPD and heat index): roughly
+the last 10 days to about 16 days ahead. Download resolution is
+set by \code{resolution}: \code{"medium"} (0.5 degree, default), \code{"high"}
+(0.25 degree) or \code{"low"} (1 degree).
 \item CAMS atmosphere model via the Open-Meteo air-quality API
 (PM2.5, PM10, UV index), sampled on a point grid whose spacing is
 stated in the caption: about 5 days ahead.
@@ -98,7 +106,9 @@ remotes::install_github("NorthViz/forecastR_map")
 \references{
 NOAA GFS \url{https://www.nco.ncep.noaa.gov/pmb/products/gfs/};
 NOMADS GRIB filter
-\url{https://nomads.ncep.noaa.gov/info.php?page=gribfilter}; CAMS via
+\url{https://nomads.ncep.noaa.gov/info.php?page=gribfilter}; AWS Open
+Data GFS mirror \url{https://registry.opendata.aws/noaa-gfs-bdp-pds/};
+CAMS via
 Open-Meteo \url{https://open-meteo.com/en/docs/air-quality-api}; NASA
 GFWED \url{https://data.giss.nasa.gov/impacts/gfwed/}; Natural Earth
 \url{https://www.naturalearthdata.com/} via rnaturalearth
@@ -114,6 +124,11 @@ Useful links:
 }
 \author{
 \strong{Maintainer}: NorthViz \email{northviz@users.noreply.github.com}
+
+Authors:
+\itemize{
+  \item NorthViz \email{northviz@users.noreply.github.com}
+}
 
 }
 \keyword{internal}

@@ -20,6 +20,8 @@ map_temperature(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL
@@ -46,6 +48,16 @@ Kong and Macao into China for extent, clipping and admin-1
 display, although Natural Earth lists them as separate
 geounits. Unknown names error with near-match suggestions;
 ambiguous names error asking for an ISO code.
+\item A first-level admin unit (state, province or region) by
+English name (\code{"California"}, \code{"Shandong"}), ISO 3166-2 code
+(\code{"US-CA"}, \code{"CN-SD"}) or Chinese name with or without the
+province/city suffix (\code{"山东"} or \code{"山东省"} for
+Shandong, \code{"北京"} for Beijing). Country matching wins first, so
+\code{"CA"} is Canada and \code{"Georgia"} is the country; use the
+ISO 3166-2 code for the US state. Ambiguous unit names error
+listing the candidates with their countries; use the
+ISO 3166-2 code to disambiguate. The map label reads e.g.
+\code{"California, United States of America"}.
 \item A named numeric bounding box of length 4 in degrees, exactly
 \code{c(xmin = , ymin = , xmax = , ymax = )}, e.g.
 \code{c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)}.
@@ -55,7 +67,15 @@ bounding box sets the extent.
 
 Country boundaries and first-level admin boundaries (states,
 provinces) come from Natural Earth at scale 10 via rnaturalearth;
-admin-1 lines are drawn when available for the country.}
+admin-1 lines are drawn when available for the country. Name and
+code lists: ISO 3166 country codes,
+\url{https://www.iso.org/iso-3166-country-codes.html}; ISO 3166-2
+subdivision codes, \url{https://www.iso.org/iso-3166-country-codes.html}
+(see also the Wikipedia list of ISO 3166-2 codes per country);
+the exact names this package matches are the Natural Earth
+admin-0/admin-1 names, browsable via
+\code{rnaturalearth::ne_countries()} and \code{rnaturalearth::ne_states()},
+documented at \url{https://docs.ropensci.org/rnaturalearth/}.}
 
 \item{date}{Valid date the map describes (not the model run date):
 a single \code{Date} or a character string \code{"YYYY-MM-DD"}, e.g.
@@ -148,6 +168,32 @@ and cropped to the region extent. When \code{data} is supplied,
 \item{data_only}{Logical scalar, default \code{FALSE}. \code{TRUE} returns
 the underlying raster instead of building a plot (see Value).}
 
+\item{resolution}{Character scalar, GFS download resolution:
+\code{"medium"} (default) is the 0.5 degree grid, \code{"high"} the
+0.25 degree grid and \code{"low"} the 1 degree grid. The default is
+deliberately moderate: for a United States temperature field,
+one forecast hour downloads roughly 170 kB at \code{"high"}, 45 kB
+at \code{"medium"} and 11 kB at \code{"low"} from NOMADS, so a daily map
+(8 samples) is about four times smaller at the default than at
+\code{"high"}. Set \code{resolution = "high"} explicitly when fine detail
+matters (small regions, coastlines, precipitation); \code{"low"}
+suits global overviews and slow networks. Only affects GFS
+downloads; ignored for CAMS (PM2.5/PM10/UV), GFWED fire weather
+and local \code{data}. The resolution actually used is named in the
+map caption, e.g. \code{"NOAA GFS 0.50° forecast (TMP)"}.}
+
+\item{progress}{Logical scalar, default \code{TRUE}: while downloading,
+show a header message naming the indicator, region, valid date
+and window (the default \code{date} is tomorrow, and the header says
+so), a source line naming the variable, GFS cycle and
+resolution, a progress bar ticking once per file (cache hits
+count and are reported as such), and a closing summary of files
+downloaded versus taken from cache. Source switches to the AWS
+backup are announced here too. \code{progress = FALSE} silences all
+of it for one call; \code{options(forecastRmap.progress = FALSE)}
+silences it for the session. No messages are shown for local
+\code{data}.}
+
 \item{title, subtitle, caption}{Character scalars or \code{NULL}
 (default). \code{NULL} builds labels from the indicator, region, valid
 window, source and cycle, e.g. title \code{"Air temperature at 2 m (daily mean)"}. Supply a string to replace one, or \code{""} to blank
@@ -182,7 +228,7 @@ by all \verb{map_*()} functions; the other map functions inherit them.
 \details{
 Definition: air temperature at 2 m above ground, in degrees
 Celsius. Source variable: GFS \code{TMP} at level \verb{2_m_above_ground}
-on the 0.25 degree grid, converted from kelvin when needed,
+on the grid chosen by \code{resolution}, converted from kelvin when needed,
 sampled every 3 hours across the 24-hour window (8 samples;
 beyond forecast hour 120 the available GFS output steps are used)
 and aggregated as mean, maximum or minimum according to \code{stat}.
@@ -199,6 +245,21 @@ instead of drawing a map. Downloads are cached under
 \code{tools::R_user_dir("forecastRmap", "cache")}, so repeating a map
 does not re-download.
 
+Download source: fields come from the NOMADS GRIB filter, which
+subsets by variable, level and bounding box. If NOMADS cannot be
+reached (network or TLS failure, which happens on some networks
+even when the date is valid) or a field is missing there, the
+same GFS field is fetched automatically from the AWS Open Data
+mirror (\code{noaa-gfs-bdp-pds}) using its \code{.idx} index and an HTTP
+range request for just the one GRIB message needed; the switch
+is announced in the progress messages and the caption then reads
+\code{"via AWS Open Data (Plan B)"}. Once a host proves unreachable,
+later fields in the session skip it. If both sources fail, the
+error says whether it was a network problem or a missing
+field/date problem. Advanced users can point the two sources
+elsewhere with \code{options(forecastRmap.gfs_nomads_base = ...)} and
+\code{options(forecastRmap.gfs_aws_base = ...)}.
+
 No hillshade is ever added by the \verb{map_*()} functions; use
 \code{\link[=add_hillshade]{add_hillshade()}} on the finished plot if wanted.
 }
@@ -210,6 +271,9 @@ map_temperature(stat = "min", region = "Europe",
                 date = "2027-01-03", legend = "continuous")
 map_temperature(region = "global") +
   ggplot2::theme(legend.position = "bottom")
+map_temperature(region = "California", tz = "America/Los_Angeles")
+map_temperature(region = "FRA", resolution = "high")
+map_temperature(progress = FALSE)
 raster <- map_temperature(data_only = TRUE)
 }
 }
@@ -217,7 +281,9 @@ raster <- map_temperature(data_only = TRUE)
 NOAA Global Forecast System (GFS),
 \url{https://www.nco.ncep.noaa.gov/pmb/products/gfs/}; data are fetched
 through the NOMADS GRIB filter,
-\url{https://nomads.ncep.noaa.gov/info.php?page=gribfilter}.
+\url{https://nomads.ncep.noaa.gov/info.php?page=gribfilter}, with
+the AWS Open Data mirror as backup,
+\url{https://registry.opendata.aws/noaa-gfs-bdp-pds/}.
 Boundaries: Natural Earth, \url{https://www.naturalearthdata.com/},
 via the rnaturalearth package,
 \url{https://docs.ropensci.org/rnaturalearth/}.

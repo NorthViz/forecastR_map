@@ -73,6 +73,16 @@ Kong and Macao into China for extent, clipping and admin-1
 display, although Natural Earth lists them as separate
 geounits. Unknown names error with near-match suggestions;
 ambiguous names error asking for an ISO code.
+\item A first-level admin unit (state, province or region) by
+English name (\code{"California"}, \code{"Shandong"}), ISO 3166-2 code
+(\code{"US-CA"}, \code{"CN-SD"}) or Chinese name with or without the
+province/city suffix (\code{"山东"} or \code{"山东省"} for
+Shandong, \code{"北京"} for Beijing). Country matching wins first, so
+\code{"CA"} is Canada and \code{"Georgia"} is the country; use the
+ISO 3166-2 code for the US state. Ambiguous unit names error
+listing the candidates with their countries; use the
+ISO 3166-2 code to disambiguate. The map label reads e.g.
+\code{"California, United States of America"}.
 \item A named numeric bounding box of length 4 in degrees, exactly
 \code{c(xmin = , ymin = , xmax = , ymax = )}, e.g.
 \code{c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)}.
@@ -82,7 +92,15 @@ bounding box sets the extent.
 
 Country boundaries and first-level admin boundaries (states,
 provinces) come from Natural Earth at scale 10 via rnaturalearth;
-admin-1 lines are drawn when available for the country.}
+admin-1 lines are drawn when available for the country. Name and
+code lists: ISO 3166 country codes,
+\url{https://www.iso.org/iso-3166-country-codes.html}; ISO 3166-2
+subdivision codes, \url{https://www.iso.org/iso-3166-country-codes.html}
+(see also the Wikipedia list of ISO 3166-2 codes per country);
+the exact names this package matches are the Natural Earth
+admin-0/admin-1 names, browsable via
+\code{rnaturalearth::ne_countries()} and \code{rnaturalearth::ne_states()},
+documented at \url{https://docs.ropensci.org/rnaturalearth/}.}
 
 \item{legend}{Character scalar: \code{"discrete"} (default) draws fixed
 colour classes with a stepped colour bar; \code{"continuous"} draws a

@@ -20,6 +20,8 @@ map_air_quality(
   crs = NULL,
   data = NULL,
   data_only = FALSE,
+  resolution = c("medium", "high", "low"),
+  progress = TRUE,
   title = NULL,
   subtitle = NULL,
   caption = NULL
@@ -45,6 +47,16 @@ Kong and Macao into China for extent, clipping and admin-1
 display, although Natural Earth lists them as separate
 geounits. Unknown names error with near-match suggestions;
 ambiguous names error asking for an ISO code.
+\item A first-level admin unit (state, province or region) by
+English name (\code{"California"}, \code{"Shandong"}), ISO 3166-2 code
+(\code{"US-CA"}, \code{"CN-SD"}) or Chinese name with or without the
+province/city suffix (\code{"山东"} or \code{"山东省"} for
+Shandong, \code{"北京"} for Beijing). Country matching wins first, so
+\code{"CA"} is Canada and \code{"Georgia"} is the country; use the
+ISO 3166-2 code for the US state. Ambiguous unit names error
+listing the candidates with their countries; use the
+ISO 3166-2 code to disambiguate. The map label reads e.g.
+\code{"California, United States of America"}.
 \item A named numeric bounding box of length 4 in degrees, exactly
 \code{c(xmin = , ymin = , xmax = , ymax = )}, e.g.
 \code{c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)}.
@@ -54,7 +66,15 @@ bounding box sets the extent.
 
 Country boundaries and first-level admin boundaries (states,
 provinces) come from Natural Earth at scale 10 via rnaturalearth;
-admin-1 lines are drawn when available for the country.}
+admin-1 lines are drawn when available for the country. Name and
+code lists: ISO 3166 country codes,
+\url{https://www.iso.org/iso-3166-country-codes.html}; ISO 3166-2
+subdivision codes, \url{https://www.iso.org/iso-3166-country-codes.html}
+(see also the Wikipedia list of ISO 3166-2 codes per country);
+the exact names this package matches are the Natural Earth
+admin-0/admin-1 names, browsable via
+\code{rnaturalearth::ne_countries()} and \code{rnaturalearth::ne_states()},
+documented at \url{https://docs.ropensci.org/rnaturalearth/}.}
 
 \item{date}{Valid date the map describes (not the model run date):
 a single \code{Date} or a character string \code{"YYYY-MM-DD"}, e.g.
@@ -146,6 +166,32 @@ and cropped to the region extent. When \code{data} is supplied,
 
 \item{data_only}{Logical scalar, default \code{FALSE}. \code{TRUE} returns
 the underlying raster instead of building a plot (see Value).}
+
+\item{resolution}{Character scalar, GFS download resolution:
+\code{"medium"} (default) is the 0.5 degree grid, \code{"high"} the
+0.25 degree grid and \code{"low"} the 1 degree grid. The default is
+deliberately moderate: for a United States temperature field,
+one forecast hour downloads roughly 170 kB at \code{"high"}, 45 kB
+at \code{"medium"} and 11 kB at \code{"low"} from NOMADS, so a daily map
+(8 samples) is about four times smaller at the default than at
+\code{"high"}. Set \code{resolution = "high"} explicitly when fine detail
+matters (small regions, coastlines, precipitation); \code{"low"}
+suits global overviews and slow networks. Only affects GFS
+downloads; ignored for CAMS (PM2.5/PM10/UV), GFWED fire weather
+and local \code{data}. The resolution actually used is named in the
+map caption, e.g. \code{"NOAA GFS 0.50° forecast (TMP)"}.}
+
+\item{progress}{Logical scalar, default \code{TRUE}: while downloading,
+show a header message naming the indicator, region, valid date
+and window (the default \code{date} is tomorrow, and the header says
+so), a source line naming the variable, GFS cycle and
+resolution, a progress bar ticking once per file (cache hits
+count and are reported as such), and a closing summary of files
+downloaded versus taken from cache. Source switches to the AWS
+backup are announced here too. \code{progress = FALSE} silences all
+of it for one call; \code{options(forecastRmap.progress = FALSE)}
+silences it for the session. No messages are shown for local
+\code{data}.}
 
 \item{title, subtitle, caption}{Character scalars or \code{NULL}
 (default). \code{NULL} builds labels from the indicator, region, valid

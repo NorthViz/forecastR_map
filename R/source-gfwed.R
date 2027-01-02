@@ -58,6 +58,10 @@ gfwed_daily <- function(
   } else {
     source
   }
+  progress_note(sprintf(
+    "Source: NASA GFWED %s for %s (local-noon based daily value).",
+    toupper(index), format(date, "%Y-%m-%d")))
+  progress_add_total(1)
   last_error <- NULL
   for (attempt in attempts) {
     for (url in gfwed_urls(date, attempt)) {
