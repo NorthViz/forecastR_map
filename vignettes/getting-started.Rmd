@@ -1,0 +1,66 @@
+---
+title: "Getting started with forecastRmap"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with forecastRmap}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+forecastRmap draws daily forecast maps for any region with ggplot2.
+Chunks below are not evaluated when the vignette is built, because they
+download forecast data.
+
+```{r}
+library(forecastRmap)
+```
+
+The default map is tomorrow's mean 2 m temperature over the United
+States, aggregated over the UTC day, with Alaska and Hawaii insets:
+
+```{r}
+map_temperature()
+```
+
+Pick a country and its local time zone for a local-day map. `"CHN"`
+merges Taiwan, Hong Kong and Macao:
+
+```{r}
+map_precipitation(region = "CHN", tz = "Asia/Shanghai")
+map_temperature(stat = "max", region = "CHN", tz = "Asia/Shanghai")
+```
+
+Continents, the whole world, bounding boxes and your own polygons work
+the same way. Legends are fixed per indicator by default, so colours
+are comparable across maps; `legend = "continuous"` switches to a
+gradient colour bar with the same anchors and limits:
+
+```{r}
+map_air_quality(region = "global", legend = "continuous")
+map_wind(region = c(xmin = 70, ymin = 15, xmax = 140, ymax = 55))
+```
+
+Returned plots are ordinary ggplot objects. Override scales, guides,
+theme and labels, or add layers:
+
+```{r}
+map_temperature(region = "Europe", legend = "continuous") +
+  ggplot2::scale_fill_viridis_c() +
+  ggplot2::theme(legend.position = "bottom") +
+  ggplot2::labs(title = "Europe tomorrow")
+```
+
+Map your own local data with the same engine, and add a DEM hillshade
+to a finished map as a separate step:
+
+```{r}
+map_custom(data = "ndvi.tif", label = "NDVI", region = "CHN")
+add_hillshade(map_temperature())
+```
+
+Use `data_only = TRUE` to get the underlying raster for analysis
+instead of a plot.

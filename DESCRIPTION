@@ -1,0 +1,41 @@
+Package: forecastRmap
+Type: Package
+Title: Daily Weather Forecast Maps for Any Region
+Version: 0.1.0
+Authors@R: person("NorthViz", email = "northviz@users.noreply.github.com", role = c("aut", "cre"))
+Description: Draws daily weather forecast maps for the whole world, a
+    continent, a country, or a custom area, using ggplot2. One function per
+    variable family (precipitation, temperature, humidity, wind, solar
+    radiation, UV index, soil moisture, soil temperature, air quality,
+    potential evaporation, vapor pressure deficit, heat index, and the
+    Canadian Fire Weather Index) downloads forecast fields from NOAA GFS,
+    CAMS via Open-Meteo, or NASA GFWED, aggregates them over a 24-hour
+    window in a chosen time zone, and returns an ordinary ggplot object
+    with fixed, comparable legend scales. Users can also map their own
+    local raster, vector, or tabular data with the same engine, and add a
+    DEM hillshade to a finished map with a separate function. Boundaries
+    come from Natural Earth via rnaturalearth.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Imports:
+    terra,
+    sf,
+    ggplot2,
+    rnaturalearth,
+    rnaturalearthdata,
+    rnaturalearthhires,
+    curl,
+    jsonlite,
+    scales,
+    rlang
+Remotes:
+    ropensci/rnaturalearthhires
+Suggests:
+    testthat (>= 3.0.0),
+    knitr,
+    rmarkdown
+Config/testthat/edition: 3
+VignetteBuilder: knitr
+URL: https://github.com/NorthViz/forecastR_map
+BugReports: https://github.com/NorthViz/forecastR_map/issues
+RoxygenNote: 7.3.1

@@ -1,0 +1,8 @@
+^README\.Rmd$
+^\.github$
+^scripts$
+^figures$
+^data$
+^docs$
+.*\.Rproj$
+^\.Rproj\.user$
