@@ -39,3 +39,4 @@ VignetteBuilder: knitr
 URL: https://github.com/NorthViz/forecastR_map
 BugReports: https://github.com/NorthViz/forecastR_map/issues
 RoxygenNote: 7.3.1
+Roxygen: list(markdown = TRUE)

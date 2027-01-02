@@ -6,14 +6,103 @@
 \alias{forecastRmap-package}
 \title{forecastRmap: Daily Weather Forecast Maps for Any Region}
 \description{
-Draws daily weather forecast maps for the whole world, a continent, a
-country, or a custom area, using ggplot2. One function per variable
-family downloads forecast fields from NOAA GFS, CAMS via Open-Meteo,
-or NASA GFWED, aggregates them over a 24-hour window in a chosen time
-zone, and returns an ordinary ggplot object with fixed, comparable
-legend scales. Users can also map their own local data with the same
-engine, and add a DEM hillshade to a finished map with
-[add_hillshade()].
+Draws daily weather forecast maps for the whole world, a continent,
+a country, a bounding box or a custom polygon, using ggplot2. One
+function per variable family downloads forecast fields, aggregates
+them over a 24-hour window in a chosen time zone (UTC by default,
+so maps are comparable), and returns an ordinary ggplot object with
+fixed legend scales: the same colour means the same value for every
+region and date unless the user overrides breaks, limits, palette,
+scale, guides, theme or labels the ggplot2 way.
+}
+\section{Map functions}{
+
+\itemize{
+\item \code{\link[=map_precipitation]{map_precipitation()}} - 24-hour precipitation total (mm),
+classified into rain/sleet/snow.
+\item \code{\link[=map_temperature]{map_temperature()}} - 2 m air temperature (degrees C), daily
+mean/maximum/minimum. Its help page documents the arguments
+shared by all map functions.
+\item \code{\link[=map_humidity]{map_humidity()}} - 2 m relative humidity (percent) or dew point
+(degrees C).
+\item \code{\link[=map_wind]{map_wind()}} - 10 m wind speed (m/s) with direction arrows.
+\item \code{\link[=map_solar_radiation]{map_solar_radiation()}} - downward shortwave radiation at the
+surface (MJ/m^2/day).
+\item \code{\link[=map_uv_index]{map_uv_index()}} - daily maximum UV index (dimensionless).
+\item \code{\link[=map_soil_moisture]{map_soil_moisture()}} - volumetric soil moisture (m^3/m^3) in
+four layers.
+\item \code{\link[=map_soil_temperature]{map_soil_temperature()}} - soil temperature (degrees C) in four
+layers.
+\item \code{\link[=map_air_quality]{map_air_quality()}} - PM2.5 or PM10 concentration (ug/m^3),
+24-hour mean; concentrations only, no AQI.
+\item \code{\link[=map_evaporation]{map_evaporation()}} - potential evaporation (mm/day).
+\item \code{\link[=map_vpd]{map_vpd()}} - vapor pressure deficit (kPa), daily maximum.
+\item \code{\link[=map_heat_index]{map_heat_index()}} - heat index (degrees C), daily maximum.
+\item \code{\link[=map_fire_weather]{map_fire_weather()}} - Canadian Fire Weather Index System (FWI,
+FFMC, DMC, DC, ISI, BUI), dimensionless.
+\item \code{\link[=map_custom]{map_custom()}} - your own local raster, vector, tabular or file
+data with the same engine.
+\item \code{\link[=add_hillshade]{add_hillshade()}} - add DEM shaded relief under a finished map;
+hillshade is never added by default.
+\item \code{\link[=theme_forecast]{theme_forecast()}} - the house ggplot2 theme.
+
+Every \verb{map_*()} function also accepts local \code{data} instead of
+downloading, and \code{data_only = TRUE} returns the underlying
+\code{terra} raster instead of a plot. Regions may be \code{"global"}, a
+continent, a country ISO code or English name (\code{"CHN"} merges
+Taiwan, Hong Kong and Macao), a named bounding box or an \code{sf}
+polygon; the default region is \code{"USA"} with Alaska/Hawaii
+insets. Boundaries are Natural Earth scale 10 via rnaturalearth.
+}
+}
+
+\section{Data sources}{
+
+Three backends, each with its own valid range; out-of-range dates
+raise a clear error instead of drawing a substitute map.
+\itemize{
+\item NOAA GFS 0.25 degree forecast via the NOMADS GRIB filter
+(precipitation, temperature, humidity, wind, solar radiation,
+soil moisture/temperature, potential evaporation, and the inputs
+for VPD and heat index): roughly the last 10 days to about
+16 days ahead.
+\item CAMS atmosphere model via the Open-Meteo air-quality API
+(PM2.5, PM10, UV index), sampled on a point grid whose spacing is
+stated in the caption: about 5 days ahead.
+\item NASA GFWED Canadian Fire Weather Index System: GEOS-5
+near-real-time plus experimental forecasts about 7-8 days ahead,
+MERRA-2 reanalysis back to 1981.
+
+Downloads are cached under
+\code{tools::R_user_dir("forecastRmap", "cache")}. All fields are model
+forecasts or reanalyses, not station observations; each help
+page states its definition, unit, aggregation and caveats.
+}
+}
+
+\section{Installation}{
+
+The package is distributed from GitHub only, not CRAN, because it
+depends on rnaturalearthhires (Natural Earth scale-10 data), which
+is not on CRAN. Install that first from the rOpenSci repository,
+then the package from GitHub:
+
+\preformatted{
+install.packages("rnaturalearthhires",
+                 repos = c("https://packages.ropensci.org",
+                           "https://cloud.r-project.org"))
+remotes::install_github("NorthViz/forecastR_map")
+}
+}
+
+\references{
+NOAA GFS \url{https://www.nco.ncep.noaa.gov/pmb/products/gfs/};
+NOMADS GRIB filter
+\url{https://nomads.ncep.noaa.gov/info.php?page=gribfilter}; CAMS via
+Open-Meteo \url{https://open-meteo.com/en/docs/air-quality-api}; NASA
+GFWED \url{https://data.giss.nasa.gov/impacts/gfwed/}; Natural Earth
+\url{https://www.naturalearthdata.com/} via rnaturalearth
+\url{https://docs.ropensci.org/rnaturalearth/}.
 }
 \seealso{
 Useful links:

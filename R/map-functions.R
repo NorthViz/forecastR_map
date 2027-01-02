@@ -100,34 +100,76 @@ gfs_fetch <- function(
         "GFS cycle %s UTC", format(init, "%Y-%m-%d %H", tz = "UTC")))
   }
 }
-
-#' Map 24-hour precipitation total
+#' Map 24-hour precipitation total, classified by phase
 #'
-#' Daily precipitation total (APCP) from the NOAA GFS forecast, classified
-#' into rain, sleet and snow by the daily mean 2 m temperature when
-#' `classified = TRUE` (the default). With `legend = "continuous"` the
-#' amount is drawn as a smooth gradient instead; the classified form is
-#' discrete only, because its colours encode phase as well as amount.
+#' Downloads the NOAA GFS daily precipitation total for any region and
+#' draws it with a fixed colour scale, by default classified into
+#' rain, sleet and snow.
 #'
-#' @details Definition: total precipitation (rain plus melted snow) over
-#'   the 24-hour window, in mm (1 kg/m\eqn{^2} = 1 mm). Source variable:
-#'   GFS `APCP` at the surface, summed from 6-hour accumulation buckets
-#'   with overlap weights when the window is offset from the cycle grid.
-#'   Phase classes use daily mean 2 m temperature: snow at or below
-#'   0 \eqn{^\circ}C, sleet between 0 and 2 \eqn{^\circ}C, rain above
-#'   2 \eqn{^\circ}C. This is a model forecast field, not observed
-#'   precipitation; small totals (below about 0.1 mm) are not meaningful.
+#' @details Definition: total precipitation (rain plus melted snow)
+#'   over the 24-hour window, in mm (1 kg/m^2 = 1 mm). Source
+#'   variable: GFS `APCP` at the surface on the 0.25 degree grid,
+#'   summed from 6-hour accumulation buckets with overlap weights when
+#'   the window is offset from the cycle grid. Totals below 0.1 mm are
+#'   treated as no precipitation and left blank. Fixed legend breaks
+#'   are 0, 0.1, 1, 2.5, 5, 10, 25, 50, 100 mm.
+#'
+#'   With `classified = TRUE` and the discrete legend, each amount
+#'   class is coloured by phase, judged from the daily mean 2 m
+#'   temperature (`TMP`): snow at or below 0 degrees C, sleet above 0
+#'   and at or below 2 degrees C, rain above 2 degrees C. The
+#'   classified form is discrete only, because its colours encode
+#'   phase as well as amount: with `legend = "continuous"` the amount
+#'   is drawn as a smooth gradient and classification is skipped.
+#'   Custom `breaks`/`limits`/`transform` likewise apply only to the
+#'   unclassified form. With local `data`, no phase classification is
+#'   possible and the amount is drawn unclassified.
+#'
+#'   This is a model forecast field, not observed precipitation;
+#'   convective detail below 0.25 degree resolution is not resolved
+#'   and small totals are not meaningful. Valid range and caching are
+#'   as for [map_temperature()].
 #' @inheritParams map_temperature
-#' @param classified Classify into rain/sleet/snow (default) or draw the
-#'   amount only.
-#' @return A ggplot object, or a `terra` SpatRaster if `data_only = TRUE`.
+#' @param classified Logical scalar, default `TRUE`: classify into
+#'   rain/sleet/snow as described in Details. `FALSE` draws the amount
+#'   only. Only takes effect for downloaded data with
+#'   `legend = "discrete"`.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#'   Note: for the classified form, `data_only = TRUE` returns the
+#'   classified code raster (phase times the number of amount classes
+#'   plus amount class), not mm; use `classified = FALSE` or
+#'   `legend = "continuous"` to get the amount raster in mm.
+#' @seealso [map_temperature()], [map_soil_moisture()],
+#'   [map_evaporation()], [add_hillshade()].
 #' @references NOAA Global Forecast System (GFS),
-#'   \url{https://www.nco.ncep.noaa.gov/pmb/products/gfs/}.
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
+#'   through the NOMADS GRIB filter,
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
 #' map_precipitation()
 #' map_precipitation(region = "CHN", tz = "Asia/Shanghai")
 #' map_precipitation(region = "global", legend = "continuous")
+#' map_precipitation(classified = FALSE, breaks = c(0, 5, 10, 25, 50))
 #' }
 #' @export
 map_precipitation <- function(
@@ -194,74 +236,180 @@ map_precipitation <- function(
     legend, breaks, limits, transform, buffer, clip, crs, data,
     data_only, title, subtitle, caption)
 }
-
-#' Map air temperature at 2 m
+#' Map air temperature at 2 m (daily mean, maximum or minimum)
 #'
-#' Daily mean, maximum or minimum 2 m air temperature (TMP) from the NOAA
-#' GFS forecast.
+#' Downloads the NOAA GFS 2 m air temperature forecast, aggregates it
+#' over a 24-hour window for any region, and draws a ggplot2 map with a
+#' fixed colour scale. This page also documents the arguments shared
+#' by all `map_*()` functions; the other map functions inherit them.
 #'
-#' @details Definition: air temperature at 2 m above ground, in
-#'   \eqn{^\circ}C. Source variable: GFS `TMP` at 2 m, sampled every
-#'   3 hours over the 24-hour window and aggregated as mean, maximum or
-#'   minimum. Extremes from 3-hourly samples can miss the true hourly
-#'   peak by a small amount. This is a model forecast field at 0.25
-#'   degree resolution, not station observations; valley and urban
-#'   effects are not resolved.
-#' @param stat Aggregation: `"mean"` (default), `"max"` or `"min"`.
-#' @param region Region to map: `"USA"` (default, with Alaska/Hawaii
-#'   insets), `"global"`, a continent name, a country ISO 3166-1
-#'   alpha-3/alpha-2 code or English name (`"CHN"` merges Taiwan, Hong
-#'   Kong and Macao), a named bounding box
-#'   `c(xmin, ymin, xmax, ymax)` in degrees, or an `sf` polygon.
-#' @param date Valid date the map describes (default tomorrow).
-#' @param tz Time zone of the 24-hour aggregation window, default
-#'   `"UTC"` so maps are comparable across countries. For a single
-#'   country pass its time zone, e.g. `"Asia/Shanghai"`. Multi-time-zone
-#'   countries aggregate in this single time zone.
-#' @param cycle GFS cycle: `"auto"` (default, latest published cycle
-#'   covering the window) or 0, 6, 12, 18 (UTC).
-#' @param init_time Explicit GFS initialisation time (UTC), overriding
-#'   `cycle`, for reproducibility.
-#' @param legend `"discrete"` (default, fixed colour classes) or
-#'   `"continuous"` (smooth gradient colour bar with the same palette,
-#'   anchors and fixed limits).
-#' @param breaks Legend breaks; fixed per indicator by default so colours
-#'   are comparable across regions and dates. `"auto"` uses data-driven
-#'   quantile breaks, or supply a numeric vector.
-#' @param limits Colour scale limits; defaults to the break range.
-#' @param transform Scale transform for the continuous legend:
-#'   `"identity"`, `"sqrt"` or `"log1p"`. Defaults per indicator.
-#' @param buffer Degrees added around a country/continent extent.
-#' @param clip `"none"` (default, show surrounding context) or `"region"`
-#'   (mask the raster to the region boundary).
-#' @param crs Projection override (PROJ string). Default: Robinson for
-#'   global, Lambert azimuthal equal-area centred on the region, LCC
-#'   layout for the US preset.
-#' @param data Optional local data instead of downloading: a `terra`
-#'   SpatRaster, an `sf` object, a data frame with lon/lat/value
-#'   columns, or a local file path (GeoTIFF, NetCDF, GRIB, GeoJSON,
-#'   shapefile, GeoPackage, CSV). Values must already be in the
-#'   indicator's unit; the caption marks the source as user data.
-#'   Raster/vector input must carry a CRS.
-#' @param data_only Return the underlying SpatRaster instead of a plot.
-#' @param title,subtitle,caption Plot labels; defaults describe the
-#'   indicator, region, valid window and source. All can also be changed
-#'   afterwards with `+ ggplot2::labs(...)`.
-#' @return A ggplot object with standard scale, guides, labs and theme,
-#'   so any element can be overridden the ggplot2 way, e.g.
-#'   `+ scale_fill_viridis_c()`, `+ guides(fill = guide_colourbar())`,
-#'   `+ theme(legend.position = "top")`. For the US preset, overrides
-#'   apply to the main panel; the Alaska/Hawaii insets keep the house
-#'   style. Metadata (indicator, region, date, source, cycle) is in
-#'   `attr(plot, "forecastRmap")`. If `data_only = TRUE`, a SpatRaster.
+#' @details Definition: air temperature at 2 m above ground, in degrees
+#'   Celsius. Source variable: GFS `TMP` at level `2_m_above_ground`
+#'   on the 0.25 degree grid, converted from kelvin when needed,
+#'   sampled every 3 hours across the 24-hour window (8 samples;
+#'   beyond forecast hour 120 the available GFS output steps are used)
+#'   and aggregated as mean, maximum or minimum according to `stat`.
+#'   Extremes from 3-hourly samples can miss the true hourly peak by a
+#'   small amount. Fixed legend breaks are every 5 degrees from -35 to
+#'   45. This is a model forecast field, not station observations;
+#'   valley, coastal and urban effects below 0.25 degree resolution
+#'   are not resolved.
+#'
+#'   Valid range: with `cycle = "auto"` the valid date may be roughly
+#'   the last 10 days (NOMADS retention) to about 16 days ahead (the
+#'   GFS forecast length); dates outside that range raise an error
+#'   instead of drawing a map. Downloads are cached under
+#'   `tools::R_user_dir("forecastRmap", "cache")`, so repeating a map
+#'   does not re-download.
+#'
+#'   No hillshade is ever added by the `map_*()` functions; use
+#'   [add_hillshade()] on the finished plot if wanted.
+#' @param stat Character scalar, one of `"mean"` (default), `"max"` or
+#'   `"min"`: how the 3-hourly samples in the window are aggregated.
+#' @param region Region to map, one of:
+#'   * `"USA"` (default): United States preset with Alaska and Hawaii
+#'     shown as not-to-scale insets at lower left, still carrying real
+#'     data. `"US"` and `"United States of America"` select the same
+#'     preset.
+#'   * `"global"` (or `"world"`): whole world, longitude -180 to 180,
+#'     latitude -60 to 85 (Antarctica excluded), Robinson projection.
+#'   * A continent name: `"Africa"`, `"Asia"`, `"Europe"`,
+#'     `"North America"`, `"South America"` or `"Oceania"`.
+#'   * A country: ISO 3166-1 alpha-3 code (`"CHN"`, `"FRA"`), alpha-2
+#'     code (`"CN"`, `"FR"`) or English name (`"China"`, `"France"`),
+#'     case-insensitive. `"CHN"`/`"CN"`/`"China"` merge Taiwan, Hong
+#'     Kong and Macao into China for extent, clipping and admin-1
+#'     display, although Natural Earth lists them as separate
+#'     geounits. Unknown names error with near-match suggestions;
+#'     ambiguous names error asking for an ISO code.
+#'   * A named numeric bounding box of length 4 in degrees, exactly
+#'     `c(xmin = , ymin = , xmax = , ymax = )`, e.g.
+#'     `c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)`.
+#'   * An `sf`/`sfc` polygon object, transformed to EPSG:4326; its
+#'     bounding box sets the extent.
+#'
+#'   Country boundaries and first-level admin boundaries (states,
+#'   provinces) come from Natural Earth at scale 10 via rnaturalearth;
+#'   admin-1 lines are drawn when available for the country.
+#' @param date Valid date the map describes (not the model run date):
+#'   a single `Date` or a character string `"YYYY-MM-DD"`, e.g.
+#'   `date = "2027-01-03"`. Default `Sys.Date() + 1` (tomorrow). The
+#'   aggregation window is 00:00 on `date` to 00:00 next day in `tz`.
+#' @param tz Character scalar, an IANA time zone name such as `"UTC"`
+#'   (default), `"Asia/Shanghai"` or `"America/New_York"`; invalid
+#'   names error. The default `"UTC"` keeps maps comparable across
+#'   countries; for a single country pass its local time zone so the
+#'   window is the local day. Multi-time-zone countries still aggregate
+#'   in this single time zone.
+#' @param cycle GFS cycle selection: `"auto"` (default) picks the
+#'   latest cycle already published on NOMADS (about 6 hours after the
+#'   cycle time) that starts no later than the window start. Or a
+#'   numeric cycle hour, one of `0`, `6`, `12`, `18` (UTC), taken on
+#'   the UTC date the window starts, stepped back one day if it would
+#'   start after the window. Ignored when `data` is supplied.
+#' @param init_time `NULL` (default) or an explicit GFS initialisation
+#'   time as `POSIXct` or a character string in UTC, e.g.
+#'   `init_time = "2027-01-02 00:00:00"`. Overrides `cycle`; use it to
+#'   reproduce a map from a specific model run. The window must start
+#'   at or after `init_time`, otherwise an error is raised.
+#' @param legend Character scalar: `"discrete"` (default) draws fixed
+#'   colour classes with a stepped colour bar; `"continuous"` draws a
+#'   smooth gradient colour bar using the same palette anchors and the
+#'   same fixed limits, so colours stay comparable across regions and
+#'   dates either way.
+#' @param breaks Legend breaks. `NULL` (default) uses the fixed breaks
+#'   for the indicator (listed in Details), so the same colour means
+#'   the same value on every map. `"auto"` uses data-driven quantile
+#'   breaks (9 quantiles of the mapped values). Or a numeric vector of
+#'   at least two increasing values, e.g. `breaks = c(0, 10, 20, 30)`.
+#' @param limits Numeric vector of length 2, `c(min, max)`, giving the
+#'   colour scale limits, e.g. `limits = c(-10, 35)`. Default `NULL`
+#'   uses `range(breaks)`. Values outside the limits are squished to
+#'   the end colours, not dropped.
+#' @param transform Character scalar or `NULL`: colour scale transform
+#'   `"identity"`, `"sqrt"` or `"log1p"`. `NULL` (default) uses the
+#'   indicator's own default (`"sqrt"` for precipitation, PM2.5, PM10
+#'   and the skewed fire indices FWI/DMC/ISI/BUI, `"identity"`
+#'   otherwise). It shapes the continuous colour bar and the sampling
+#'   of discrete bin colours.
+#' @param buffer Numeric scalar, degrees added on every side of the
+#'   region extent, e.g. `buffer = 2`. Default `0`. Applies to
+#'   country, continent, bounding-box and `sf` regions; ignored for
+#'   the `"global"` and United States presets, whose extents are fixed.
+#' @param clip Character scalar: `"none"` (default) shows the raster
+#'   across the whole extent, including neighbouring areas;
+#'   `"region"` masks the raster to the region boundary polygon.
+#' @param crs `NULL` (default) for automatic projection: Robinson for
+#'   `"global"`, Lambert azimuthal equal-area centred on the region
+#'   otherwise, Lambert conformal conic layout for the United States
+#'   preset. Or a PROJ string overriding it, e.g.
+#'   `crs = "+proj=robin +lon_0=0 +datum=WGS84 +units=m +no_defs"`.
+#'   The override is ignored for the United States preset, whose
+#'   inset layout fixes its projections.
+#' @param data `NULL` (default) downloads the forecast. Supply local
+#'   data instead to draw it with this indicator's fixed scale and
+#'   legend; values must already be in the indicator's unit (the
+#'   package does not guess or convert units) and the caption marks
+#'   the source as user data. Accepted types:
+#'   * a `terra` `SpatRaster` (first layer used if several);
+#'   * an `sf`/`sfc` object of polygons or points, using its `value`
+#'     column if present, else the first numeric column;
+#'   * a data frame with longitude/latitude columns named `lon`/`lat`
+#'     (or `longitude`/`latitude`, or `x`/`y`) plus a `value` column
+#'     (or another numeric column);
+#'   * a local file path: GeoTIFF (`.tif`), NetCDF (`.nc`), GRIB
+#'     (`.grib`/`.grib2`), GeoJSON (`.geojson`), shapefile (`.shp`),
+#'     GeoPackage (`.gpkg`) or CSV with lon/lat/value columns.
+#'
+#'   Raster and vector input must carry a CRS; a missing CRS is an
+#'   error, never a guess. Data are reprojected to longitude/latitude
+#'   and cropped to the region extent. When `data` is supplied,
+#'   `date`, `tz`, `cycle` and `init_time` do not affect the values.
+#' @param data_only Logical scalar, default `FALSE`. `TRUE` returns
+#'   the underlying raster instead of building a plot (see Value).
+#' @param title,subtitle,caption Character scalars or `NULL`
+#'   (default). `NULL` builds labels from the indicator, region, valid
+#'   window, source and cycle, e.g. title `"Air temperature at 2 m
+#'   (daily mean)"`. Supply a string to replace one, or `""` to blank
+#'   it. They can also be changed afterwards with
+#'   `+ ggplot2::labs(...)`.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_precipitation()], [map_humidity()], [map_wind()],
+#'   [map_custom()] for your own data, [add_hillshade()],
+#'   [theme_forecast()], and the package overview
+#'   [forecastRmap-package].
 #' @references NOAA Global Forecast System (GFS),
-#'   \url{https://www.nco.ncep.noaa.gov/pmb/products/gfs/}.
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
+#'   through the NOMADS GRIB filter,
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
 #' map_temperature()
 #' map_temperature(stat = "max", region = "CHN", tz = "Asia/Shanghai")
-#' map_temperature(region = "global", legend = "continuous") +
+#' map_temperature(stat = "min", region = "Europe",
+#'                 date = "2027-01-03", legend = "continuous")
+#' map_temperature(region = "global") +
 #'   ggplot2::theme(legend.position = "bottom")
+#' raster <- map_temperature(data_only = TRUE)
 #' }
 #' @export
 map_temperature <- function(
@@ -295,25 +443,60 @@ map_temperature <- function(
       stat, mean = " (daily mean)", max = " (daily maximum)",
       min = " (daily minimum)"))
 }
-
-#' Map humidity: relative humidity or dew point at 2 m
+#' Map relative humidity or dew point temperature at 2 m
 #'
-#' Daily relative humidity (RH, percent) or dew point temperature (DPT,
-#' also written Td, \eqn{^\circ}C) at 2 m from the NOAA GFS forecast.
+#' Downloads NOAA GFS 2 m humidity fields for any region and draws a
+#' daily map with a fixed colour scale.
 #'
-#' @details Source variables: GFS `RH` and `DPT` at 2 m, sampled every
-#'   3 hours over the 24-hour window. Relative humidity is the daily mean
-#'   by default (`stat = "min"` gives the daily minimum, relevant for
-#'   fire and plant water stress); dew point is the daily mean. Model
-#'   forecast field, not station observations.
+#' @details Definitions: relative humidity (`RH`) is the ratio of
+#'   actual to saturation water vapour pressure at 2 m, in percent;
+#'   dew point temperature (`DPT`, also written Td) is the temperature
+#'   to which air at 2 m must cool to saturate, in degrees Celsius.
+#'   Source variables: GFS `RH` and `DPT` at level `2_m_above_ground`
+#'   on the 0.25 degree grid, sampled every 3 hours across the window.
+#'   Relative humidity is aggregated as the daily mean, or the daily
+#'   minimum with `stat = "min"` (relevant for fire danger and plant
+#'   water stress); dew point is always the daily mean and `stat` is
+#'   ignored for it. Fixed legend breaks: relative humidity every
+#'   10 percent from 0 to 100; dew point every 5 degrees from -20 to
+#'   30. Model forecast fields, not station observations. Valid range
+#'   and caching are as for [map_temperature()].
 #' @inheritParams map_temperature
-#' @param variable `"relative"` (default) or `"dew_point"`.
-#' @param stat Aggregation for relative humidity: `"mean"` or `"min"`.
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references NOAA Global Forecast System (GFS).
+#' @param variable Character scalar: `"relative"` (default) maps
+#'   relative humidity in percent; `"dew_point"` maps dew point
+#'   temperature in degrees Celsius.
+#' @param stat Character scalar: `"mean"` (default) or `"min"`,
+#'   aggregation for relative humidity only; ignored when
+#'   `variable = "dew_point"`.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_temperature()], [map_vpd()], [map_heat_index()].
+#' @references NOAA Global Forecast System (GFS),
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
+#'   through the NOMADS GRIB filter,
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
 #' map_humidity()
+#' map_humidity(stat = "min", region = "Australia")
 #' map_humidity(variable = "dew_point", region = "Europe")
 #' }
 #' @export
@@ -359,27 +542,64 @@ map_humidity <- function(
       title, subtitle, caption, title_suffix = " (daily mean)")
   }
 }
-
 #' Map wind speed and direction at 10 m
 #'
-#' Daily mean 10 m wind speed (m/s) with direction arrows, from the NOAA
-#' GFS forecast UGRD/VGRD components.
+#' Downloads NOAA GFS 10 m wind components for any region and draws
+#' daily mean wind speed with direction arrows.
 #'
-#' @details Source variables: GFS `UGRD` and `VGRD` at 10 m, sampled
-#'   every 3 hours; the components are averaged over the window, speed
-#'   is the magnitude of the mean vector and arrows point along it
-#'   (direction the wind blows towards). Averaging components first
-#'   understates speed when direction varies during the day. With local
-#'   `data`, a two-layer raster is read as U/V components; a single
-#'   layer is drawn as speed without arrows.
+#' @details Definition: wind speed at 10 m above ground, in m/s, with
+#'   arrows showing the direction the wind blows towards. Source
+#'   variables: GFS `UGRD` (eastward) and `VGRD` (northward) at level
+#'   `10_m_above_ground` on the 0.25 degree grid, sampled every
+#'   3 hours; the components are averaged over the window first, speed
+#'   is the magnitude of the mean vector and arrows follow it.
+#'   Averaging components first understates speed when the direction
+#'   varies during the day, and gusts are not shown. Arrows are drawn
+#'   on a coarse grid where speed exceeds 0.5 m/s, with length scaled
+#'   by speed. Fixed legend breaks are 0, 2, 4, 6, 8, 10, 14, 18, 24,
+#'   32 m/s. Model forecast field, not station observations; terrain
+#'   channelling below 0.25 degree resolution is not resolved. Valid
+#'   range and caching are as for [map_temperature()].
+#'
+#'   With local `data`, the first raster layer (or the supplied
+#'   values) is drawn as speed in m/s without arrows; `arrows` then
+#'   has no effect.
 #' @inheritParams map_temperature
-#' @param arrows Draw direction arrows (default `TRUE`).
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references NOAA Global Forecast System (GFS).
+#' @param arrows Logical scalar, default `TRUE`: draw direction
+#'   arrows over the speed field. `FALSE` draws speed only. No effect
+#'   with local `data`.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#'   With `data_only = TRUE` the raster holds speed in m/s (the
+#'   magnitude of the mean vector), not the U/V components.
+#' @seealso [map_temperature()], [map_fire_weather()].
+#' @references NOAA Global Forecast System (GFS),
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
+#'   through the NOMADS GRIB filter,
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
 #' map_wind()
 #' map_wind(region = c(xmin = 70, ymin = 15, xmax = 140, ymax = 55))
+#' map_wind(region = "Europe", arrows = FALSE, legend = "continuous")
 #' }
 #' @export
 map_wind <- function(
@@ -420,24 +640,51 @@ map_wind <- function(
     match.arg(clip), crs, data, data_only, title, subtitle, caption,
     title_suffix = " (daily mean)")
 }
-
-#' Map downward shortwave radiation at the surface
+#' Map downward shortwave radiation at the surface (daily total)
 #'
-#' Daily total downward shortwave radiation flux at the surface (DSWRF)
-#' in MJ/m\eqn{^2}/day, from the NOAA GFS forecast.
+#' Downloads the NOAA GFS surface solar radiation forecast for any
+#' region and draws the daily total with a fixed colour scale.
 #'
-#' @details Source variable: GFS `DSWRF` at the surface, a 6-hour mean
-#'   flux in W/m\eqn{^2}, averaged over the window with overlap weights
-#'   and integrated to a daily total
-#'   (MJ/m\eqn{^2}/day = mean W/m\eqn{^2} \eqn{\times} 0.0864). This is
-#'   incoming solar radiation at the surface under forecast cloud, not
-#'   top-of-atmosphere insolation and not net radiation.
+#' @details Definition: downward shortwave (solar) radiation flux at
+#'   the surface, integrated over the 24-hour window, in MJ/m^2/day.
+#'   Source variable: GFS `DSWRF` at the surface, a 6-hour mean flux
+#'   in W/m^2, averaged over the window with overlap weights and
+#'   converted by MJ/m^2/day = mean W/m^2 x 0.0864. Fixed legend
+#'   breaks are every 5 MJ/m^2/day from 0 to 35. This is incoming
+#'   solar radiation under forecast cloud, not top-of-atmosphere
+#'   insolation, not net radiation and not photosynthetically active
+#'   radiation. Model forecast field. Valid range and caching are as
+#'   for [map_temperature()].
 #' @inheritParams map_temperature
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references NOAA Global Forecast System (GFS).
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_uv_index()], [map_evaporation()], [map_temperature()].
+#' @references NOAA Global Forecast System (GFS),
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
+#'   through the NOMADS GRIB filter,
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
-#' map_solar_radiation(region = "Australia")
+#' map_solar_radiation()
+#' map_solar_radiation(region = "Australia", tz = "Australia/Sydney")
 #' }
 #' @export
 map_solar_radiation <- function(
@@ -467,26 +714,61 @@ map_solar_radiation <- function(
     limits, transform, buffer, match.arg(clip), crs, data, data_only,
     title, subtitle, caption, title_suffix = " (daily total)")
 }
-
 #' Map daily maximum UV index
 #'
-#' Daily maximum UV index (dimensionless) from the CAMS atmosphere model
-#' via the Open-Meteo air-quality API.
+#' Samples the CAMS atmosphere model UV index forecast through the
+#' Open-Meteo air-quality API and draws the daily maximum for any
+#' region.
 #'
-#' @details Source variable: CAMS `uv_index`, hourly, sampled on a grid
-#'   of points (spacing adapts to the extent, capped at about 2500
-#'   points, and stated in the caption) and aggregated as the daily
-#'   maximum over the window. The global CAMS domain is 0.4 degree,
-#'   3-hourly, about 5 days ahead; Europe has a finer domain. This is a
-#'   model field, not a measurement, and does not account for local
-#'   shade, altitude microclimate or snow albedo at a specific site.
+#' @details Definition: the UV index is a dimensionless measure of
+#'   erythemally weighted ultraviolet radiation at the surface; values
+#'   around 3-5 are moderate, 6-7 high, 8-10 very high and 11 or more
+#'   extreme in the usual WHO bands, which the fixed legend breaks
+#'   (0, 1, 2, 3, 5, 7, 10, 13) roughly follow. Source variable: CAMS
+#'   `uv_index` (all-sky; the clear-sky variant is not used), hourly
+#'   values aggregated as the maximum over the 24-hour window.
+#'
+#'   Open-Meteo is a point API, so the map samples a grid of points:
+#'   spacing adapts to the extent (minimum 0.25 degree, at most about
+#'   2500 points) and the spacing used is stated in the caption, e.g.
+#'   a global map is sampled much more coarsely than a country map.
+#'   The underlying CAMS global domain is 0.4 degree and 3-hourly with
+#'   about 5 days of forecast; Europe has a finer domain. Dates more
+#'   than 5 days ahead raise an error. This is a model field, not a
+#'   measurement, and does not account for local shade or snow albedo
+#'   at a specific site. `cycle` and `init_time` do not apply to this
+#'   source and are ignored.
 #' @inheritParams map_temperature
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references Copernicus Atmosphere Monitoring Service (CAMS) via
-#'   Open-Meteo, \url{https://open-meteo.com/en/docs/air-quality-api}.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_air_quality()], [map_solar_radiation()].
+#' @references Copernicus Atmosphere Monitoring Service (CAMS),
+#'   <https://atmosphere.copernicus.eu/>, accessed through the
+#'   Open-Meteo air-quality API,
+#'   <https://open-meteo.com/en/docs/air-quality-api>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
+#' map_uv_index()
 #' map_uv_index(region = "CHN", tz = "Asia/Shanghai")
+#' map_uv_index(region = "Australia", legend = "continuous")
 #' }
 #' @export
 map_uv_index <- function(
@@ -522,27 +804,55 @@ map_uv_index <- function(
     match.arg(clip), crs, data, data_only, title, subtitle, caption,
     title_suffix = " (daily maximum)")
 }
-
-#' Map volumetric soil moisture content
+#' Map volumetric soil moisture content by soil layer
 #'
-#' Daily mean volumetric soil moisture (SOILW, m\eqn{^3}/m\eqn{^3}) in one
-#' of four soil layers, from the NOAA GFS forecast.
+#' Downloads NOAA GFS soil moisture for one of four soil layers and
+#' draws the daily mean for any region.
 #'
-#' @details Source variable: GFS `SOILW` in layers 0-0.1, 0.1-0.4,
-#'   0.4-1.0 and 1.0-2.0 m below ground, sampled every 3 hours and
-#'   averaged. The default layer is the 0-10 cm surface layer. Values
-#'   are model soil water fraction, not satellite retrievals or in-situ
-#'   probes; absolute values depend on the model's soil texture map, so
-#'   anomalies are usually more meaningful than levels.
+#' @details Definition: volumetric soil moisture content, the volume
+#'   of water per volume of soil, in m^3/m^3. Source variable: GFS
+#'   `SOILW` in layers 0-0.1, 0.1-0.4, 0.4-1.0 and 1.0-2.0 m below
+#'   ground on the 0.25 degree grid, sampled every 3 hours and
+#'   averaged over the window. Fixed legend breaks are every
+#'   0.05 m^3/m^3 from 0 to 0.5. Values are the model's soil water
+#'   fraction, not satellite retrievals or in-situ probes; absolute
+#'   levels depend on the model's soil texture map, so spatial
+#'   patterns and anomalies are usually more meaningful than levels.
+#'   Valid range and caching are as for [map_temperature()].
 #' @inheritParams map_temperature
-#' @param layer Soil layer: `"0-10cm"` (default), `"10-40cm"`,
-#'   `"40-100cm"` or `"100-200cm"`.
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references NOAA Global Forecast System (GFS).
+#' @param layer Character scalar naming the soil layer: `"0-10cm"`
+#'   (default, surface layer), `"10-40cm"`, `"40-100cm"` or
+#'   `"100-200cm"`. Without setting it, the 0-10 cm layer is mapped.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_soil_temperature()], [map_precipitation()].
+#' @references NOAA Global Forecast System (GFS),
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
+#'   through the NOMADS GRIB filter,
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
 #' map_soil_moisture()
-#' map_soil_moisture(layer = "40-100cm", region = "CHN")
+#' map_soil_moisture(layer = "40-100cm", region = "CHN",
+#'                   tz = "Asia/Shanghai")
 #' }
 #' @export
 map_soil_moisture <- function(
@@ -574,22 +884,49 @@ map_soil_moisture <- function(
     title, subtitle, caption,
     title_suffix = sprintf(" (%s, daily mean)", layer))
 }
-
-#' Map soil temperature
+#' Map soil temperature by soil layer
 #'
-#' Daily mean soil temperature (TSOIL, \eqn{^\circ}C) in one of four soil
-#' layers, from the NOAA GFS forecast.
+#' Downloads NOAA GFS soil temperature for one of four soil layers and
+#' draws the daily mean for any region.
 #'
-#' @details Source variable: GFS `TSOIL` in layers 0-0.1, 0.1-0.4,
-#'   0.4-1.0 and 1.0-2.0 m below ground, sampled every 3 hours and
-#'   averaged. The default layer is the 0-10 cm surface layer; without
-#'   setting `layer` the surface layer is used. Model field, not soil
-#'   probe measurements.
+#' @details Definition: soil temperature in degrees Celsius. Source
+#'   variable: GFS `TSOIL` in layers 0-0.1, 0.1-0.4, 0.4-1.0 and
+#'   1.0-2.0 m below ground on the 0.25 degree grid, sampled every
+#'   3 hours and averaged over the window; kelvin values are detected
+#'   and converted. Fixed legend breaks are every 5 degrees from -20
+#'   to 35. Model field, not soil probe measurements; the surface
+#'   layer follows air temperature and radiation closely, deeper
+#'   layers lag the seasons. Valid range and caching are as for
+#'   [map_temperature()].
 #' @inheritParams map_temperature
-#' @param layer Soil layer: `"0-10cm"` (default), `"10-40cm"`,
-#'   `"40-100cm"` or `"100-200cm"`.
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references NOAA Global Forecast System (GFS).
+#' @param layer Character scalar naming the soil layer: `"0-10cm"`
+#'   (default, surface layer), `"10-40cm"`, `"40-100cm"` or
+#'   `"100-200cm"`. Without setting it, the 0-10 cm layer is mapped.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_soil_moisture()], [map_temperature()].
+#' @references NOAA Global Forecast System (GFS),
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
+#'   through the NOMADS GRIB filter,
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
 #' map_soil_temperature()
@@ -625,33 +962,66 @@ map_soil_temperature <- function(
     title, subtitle, caption,
     title_suffix = sprintf(" (%s, daily mean)", layer))
 }
-
 #' Map particulate matter concentration (PM2.5 or PM10)
 #'
-#' 24-hour mean fine particulate matter (PM2.5, diameter at most
-#' 2.5 \eqn{\mu}m) or particulate matter (PM10, diameter at most
-#' 10 \eqn{\mu}m) concentration in \eqn{\mu}g/m\eqn{^3}, from the CAMS
-#' atmosphere model via the Open-Meteo air-quality API. Concentrations
-#' only: no national AQI and no composite index, because AQI scales
-#' differ by country.
+#' Samples the CAMS atmosphere model particulate matter forecast
+#' through the Open-Meteo air-quality API and draws the 24-hour mean
+#' concentration for any region.
 #'
-#' @details Source variables: CAMS `pm2_5` / `pm10`, hourly, sampled on
-#'   a grid of points (spacing adapts to the extent, capped at about
-#'   2500 points, and stated in the caption) and averaged over the
-#'   window. The global CAMS domain is 0.4 degree, 3-hourly, about
-#'   5 days ahead; Europe has a finer 0.1 degree hourly domain, and the
-#'   two domains are not coupled. This is a model field, not station
-#'   measurements, and accuracy varies by region.
+#' @details Definitions: PM2.5 is fine particulate matter with
+#'   diameter at most 2.5 micrometres, PM10 particulate matter with
+#'   diameter at most 10 micrometres; both are mapped as mass
+#'   concentration in micrograms per cubic metre (ug/m^3), averaged
+#'   over the 24-hour window. Concentrations only: no national AQI
+#'   and no composite index, because AQI scales differ by country.
+#'   Fixed legend breaks: PM2.5 at 0, 5, 10, 15, 25, 35, 55, 75, 110,
+#'   150, 250; PM10 at 0, 10, 20, 30, 50, 75, 100, 150, 250, 400
+#'   ug/m^3, with a square-root colour transform by default.
+#'
+#'   Source variables: CAMS `pm2_5` / `pm10`. Open-Meteo is a point
+#'   API, so the map samples a grid of points: spacing adapts to the
+#'   extent (minimum 0.25 degree, at most about 2500 points) and the
+#'   spacing used is stated in the caption. The underlying CAMS global
+#'   domain is 0.4 degree and 3-hourly with about 5 days of forecast;
+#'   Europe has a finer 0.1 degree hourly domain, and the two domains
+#'   are not coupled, so values can step at the domain edge. Dates
+#'   more than 5 days ahead raise an error. This is a model field, not
+#'   station measurements, and accuracy varies by region; local
+#'   sources such as traffic are not resolved. `cycle` and
+#'   `init_time` do not apply to this source and are ignored.
 #' @inheritParams map_temperature
-#' @param pollutant `"pm2.5"` (default) or `"pm10"`.
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references Copernicus Atmosphere Monitoring Service (CAMS) via
-#'   Open-Meteo, \url{https://open-meteo.com/en/docs/air-quality-api}.
+#' @param pollutant Character scalar: `"pm2.5"` (default) or `"pm10"`.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_uv_index()], [map_wind()].
+#' @references Copernicus Atmosphere Monitoring Service (CAMS),
+#'   <https://atmosphere.copernicus.eu/>, accessed through the
+#'   Open-Meteo air-quality API,
+#'   <https://open-meteo.com/en/docs/air-quality-api>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
 #' map_air_quality()
 #' map_air_quality(pollutant = "pm10", region = "Europe")
-#' map_air_quality(region = "global", legend = "continuous")
+#' map_air_quality(region = "CHN", tz = "Asia/Shanghai",
+#'                 legend = "continuous")
 #' }
 #' @export
 map_air_quality <- function(
@@ -690,25 +1060,54 @@ map_air_quality <- function(
     match.arg(clip), crs, data, data_only, title, subtitle, caption,
     title_suffix = " (24 h mean)")
 }
-
-#' Map potential evaporation
+#' Map potential evaporation (daily total)
 #'
-#' Daily potential evaporation (PEVPR) in mm/day, from the NOAA GFS
-#' forecast.
+#' Downloads the NOAA GFS potential evaporation forecast for any
+#' region and draws the daily total with a fixed colour scale.
 #'
-#' @details Source variable: GFS `PEVPR` at the surface, a 6-hour mean
-#'   potential evaporation rate in W/m\eqn{^2}, averaged over the window
-#'   and converted with the latent heat of vaporisation
-#'   (mm/day = W/m\eqn{^2} \eqn{\times} 86400 / 2.45e6). Potential
-#'   evaporation is the atmospheric demand over a wet surface in the
-#'   model; it is not actual evapotranspiration and not
-#'   Penman-Monteith reference evapotranspiration, and values can be
-#'   slightly negative under condensation.
+#' @details Definition: potential evaporation in mm/day, the
+#'   atmospheric evaporative demand over a wet surface in the model.
+#'   Source variable: GFS `PEVPR` at the surface, a 6-hour mean
+#'   potential evaporation rate in W/m^2, averaged over the window
+#'   with overlap weights and converted with the latent heat of
+#'   vaporisation, mm/day = W/m^2 x 86400 / 2.45e6. Fixed legend
+#'   breaks are every 1 mm/day from 0 to 10 (the legend label reads
+#'   "Poten. evap. (mm/day)"). Potential evaporation is not actual
+#'   evapotranspiration and not Penman-Monteith reference
+#'   evapotranspiration; values can be slightly negative under
+#'   condensation, and are then squished to the lowest colour. Model
+#'   forecast field. Valid range and caching are as for
+#'   [map_temperature()].
 #' @inheritParams map_temperature
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references NOAA Global Forecast System (GFS).
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_solar_radiation()], [map_vpd()],
+#'   [map_precipitation()].
+#' @references NOAA Global Forecast System (GFS),
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>; data are fetched
+#'   through the NOMADS GRIB filter,
+#'   <https://nomads.ncep.noaa.gov/info.php?page=gribfilter>.
+#'   Boundaries: Natural Earth, <https://www.naturalearthdata.com/>,
+#'   via the rnaturalearth package,
+#'   <https://docs.ropensci.org/rnaturalearth/>.
 #' @examples
 #' \dontrun{
+#' map_evaporation()
 #' map_evaporation(region = "CHN", tz = "Asia/Shanghai")
 #' }
 #' @export
@@ -766,24 +1165,52 @@ derived_fetch <- function(
         "GFS cycle %s UTC", format(init, "%Y-%m-%d %H", tz = "UTC")))
   }
 }
-
-#' Map vapor pressure deficit
+#' Map vapor pressure deficit (daily maximum)
 #'
-#' Daily maximum vapor pressure deficit (VPD, kPa), derived from NOAA
-#' GFS 2 m temperature and relative humidity.
+#' Derives vapor pressure deficit from NOAA GFS 2 m temperature and
+#' relative humidity and draws the daily maximum for any region.
 #'
-#' @details VPD is saturation vapor pressure minus actual vapor
-#'   pressure at 2 m, computed every 3 hours from GFS `TMP` and `RH`
-#'   (Tetens formula) and aggregated as the daily maximum, the
-#'   ecologically relevant summary for plant water stress. Higher VPD
-#'   means stronger atmospheric drying demand. It is a derived model
-#'   quantity, not a direct observation.
+#' @details Definition: vapor pressure deficit (VPD) is saturation
+#'   vapor pressure minus actual vapor pressure at 2 m, in kPa; higher
+#'   VPD means stronger atmospheric drying demand on plants. It is
+#'   computed every 3 hours from GFS `TMP` and `RH` at 2 m using the
+#'   Tetens formula for saturation vapor pressure,
+#'   es = 0.6108 exp(17.27 T / (T + 237.3)) kPa with T in degrees
+#'   Celsius, VPD = es (1 - RH/100), and aggregated as the daily
+#'   maximum, the ecologically relevant summary for plant water
+#'   stress. Fixed legend breaks are 0, 0.5, 1, 1.5, 2, 2.5, 3, 4,
+#'   5 kPa. A derived model quantity, not a direct observation; it
+#'   inherits GFS temperature and humidity biases. Valid range and
+#'   caching are as for [map_temperature()].
 #' @inheritParams map_temperature
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references NOAA Global Forecast System (GFS); Tetens, O. (1930).
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_humidity()], [map_heat_index()], [map_evaporation()].
+#' @references Tetens, O. (1930). Uber einige meteorologische
+#'   Begriffe. Zeitschrift fur Geophysik, 6, 297-309; formula as used
+#'   in FAO Irrigation and Drainage Paper 56,
+#'   <https://www.fao.org/4/x0490e/x0490e00.htm>. Input fields: NOAA
+#'   Global Forecast System (GFS),
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>.
 #' @examples
 #' \dontrun{
-#' map_vpd(region = "CHN", tz = "Asia/Shanghai")
+#' map_vpd()
+#' map_vpd(region = "CHN", tz = "Asia/Shanghai", legend = "continuous")
 #' }
 #' @export
 map_vpd <- function(
@@ -812,26 +1239,54 @@ map_vpd <- function(
     limits, transform, buffer, match.arg(clip), crs, data, data_only,
     title, subtitle, caption, title_suffix = " (daily maximum)")
 }
-
-#' Map heat index
+#' Map heat index (daily maximum apparent temperature)
 #'
-#' Daily maximum heat index (\eqn{^\circ}C), the apparent temperature
-#' combining air temperature and relative humidity, derived from NOAA
-#' GFS 2 m temperature and relative humidity.
+#' Derives the heat index from NOAA GFS 2 m temperature and relative
+#' humidity and draws the daily maximum for any region.
 #'
-#' @details Computed every 3 hours from GFS `TMP` and `RH` with the
-#'   Rothfusz (1990) regression used by the US National Weather Service
-#'   (Steadman apparent temperature), aggregated as the daily maximum.
-#'   The heat index assumes shade and light wind; it is not a full
-#'   thermal comfort model and does not include solar radiation, wind
-#'   or clothing effects.
+#' @details Definition: the heat index is an apparent temperature in
+#'   degrees Celsius combining air temperature and relative humidity:
+#'   how hot it feels to a person in shade with light wind. It is
+#'   computed every 3 hours from GFS `TMP` and `RH` at 2 m with the
+#'   Rothfusz (1990) regression used by the US National Weather
+#'   Service (based on Steadman's apparent temperature), including the
+#'   low- and high-humidity adjustments, and aggregated as the daily
+#'   maximum. Fixed legend breaks are every 5 degrees from 15 to 50.
+#'   It is not a full thermal comfort model: solar radiation, wind,
+#'   clothing and acclimatisation are not included, so sun-exposed
+#'   conditions feel hotter. A derived model quantity. Valid range
+#'   and caching are as for [map_temperature()].
 #' @inheritParams map_temperature
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references Rothfusz, L. P. (1990). The heat index equation. NWS
-#'   Technical Attachment SR 90-23; Steadman, R. G. (1979).
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_temperature()], [map_humidity()], [map_vpd()].
+#' @references Rothfusz, L. P. (1990). The heat index equation (or,
+#'   more than you ever wanted to know about heat index). NWS
+#'   Technical Attachment SR 90-23. Steadman, R. G. (1979). The
+#'   assessment of sultriness. Part I: A temperature-humidity index
+#'   based on human physiology and clothing science. Journal of
+#'   Applied Meteorology, 18, 861-873. Input fields: NOAA Global
+#'   Forecast System (GFS),
+#'   <https://www.nco.ncep.noaa.gov/pmb/products/gfs/>.
 #' @examples
 #' \dontrun{
-#' map_heat_index(region = "India")
+#' map_heat_index()
+#' map_heat_index(region = "India", tz = "Asia/Kolkata")
 #' }
 #' @export
 map_heat_index <- function(
@@ -859,42 +1314,80 @@ map_heat_index <- function(
     limits, transform, buffer, match.arg(clip), crs, data, data_only,
     title, subtitle, caption, title_suffix = " (daily maximum)")
 }
-
-#' Map the Canadian Fire Weather Index System
+#' Map the Canadian Fire Weather Index System (FWI and components)
 #'
-#' Daily Fire Weather Index (FWI) or one of its components from the
-#' NASA Global Fire WEather Database (GFWED), globally.
+#' Downloads daily Canadian Forest Fire Weather Index System values
+#' from the NASA Global Fire WEather Database (GFWED) and draws them
+#' for any region.
 #'
 #' @details The Canadian Forest Fire Weather Index System (van Wagner
-#'   1987) combines three fuel moisture codes with different memory -
-#'   FFMC (fine fuel, days), DMC (duff, about two weeks) and DC
-#'   (drought, about seven weeks) - into ISI (initial spread), BUI
-#'   (buildup) and the headline FWI. All are dimensionless; FWI is
-#'   unbounded, commonly 0-100+. GFWED calculates them from 12:00 local
-#'   time temperature, relative humidity and wind, daily snow depth and
-#'   previous-24-hour precipitation, so the `tz` argument does not
-#'   re-aggregate this product. The default GEOS-5 version is
-#'   near-real-time with experimental forecasts about a week ahead
-#'   (labelled experimental by NASA, not operational; the caption says
-#'   so); the MERRA-2 version covers 1981 to present at coarser
-#'   resolution with about 2 months latency and is used automatically
-#'   for older dates. Danger classes need local calibration: the fixed
-#'   legend breaks are for comparability, not a universal danger
-#'   rating.
+#'   1987) combines three fuel moisture codes with different memory:
+#'   FFMC (Fine Fuel Moisture Code, surface litter, responds in days),
+#'   DMC (Duff Moisture Code, about two weeks) and DC (Drought Code,
+#'   about seven weeks); from these come ISI (Initial Spread Index),
+#'   BUI (Buildup Index) and the headline FWI (Fire Weather Index).
+#'   All are dimensionless; FWI is unbounded and commonly ranges
+#'   0-100+. Fixed legend breaks for FWI are 0, 5, 10, 20, 30, 40, 50,
+#'   70, 100, with a square-root colour transform by default. Danger
+#'   classes need local calibration: the fixed breaks are for
+#'   comparability, not a universal danger rating.
+#'
+#'   GFWED calculates the indices from 12:00 local time temperature,
+#'   relative humidity and wind, daily snow depth and previous-24-hour
+#'   precipitation. The value for `date` is therefore a local-noon
+#'   based daily value: `tz` does not re-aggregate it, and `cycle` /
+#'   `init_time` do not apply and are ignored.
+#'
+#'   Two source versions exist. GEOS-5: global 0.25 degree,
+#'   near-real-time analysis plus experimental forecasts about 7-8
+#'   days ahead, labelled experimental by NASA, not an operational
+#'   product (the caption says so); daily files appear with about
+#'   1-2 days latency, so today/tomorrow may not be published yet and
+#'   the function then errors rather than drawing a substitute.
+#'   MERRA-2: global 0.5 x 2/3 degree reanalysis from 1981 with about
+#'   2 months latency; its values are not perfectly continuous with
+#'   the GEOS-5 version. Dates more than 8 days ahead raise an error.
 #' @inheritParams map_temperature
-#' @param index Component to map: `"fwi"` (default), `"ffmc"`, `"dmc"`,
-#'   `"dc"`, `"isi"` or `"bui"`.
-#' @param source `"auto"` (default), `"geos5"` or `"merra2"`.
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
-#' @references Field, R. D. et al. (2015). Development of a global fire
-#'   weather database. Natural Hazards and Earth System Sciences, 15,
-#'   1407-1423; van Wagner, C. E. (1987). Development and structure of
-#'   the Canadian Forest Fire Weather Index System. Forestry Technical
-#'   Report 35. Data: \url{https://data.giss.nasa.gov/impacts/gfwed/}.
+#' @param index Character scalar naming the component to map: `"fwi"`
+#'   (default), `"ffmc"`, `"dmc"`, `"dc"`, `"isi"` or `"bui"` (see
+#'   Details).
+#' @param source Character scalar: `"auto"` (default) uses GEOS-5 for
+#'   dates from 60 days ago onwards and MERRA-2 for older dates;
+#'   `"geos5"` or `"merra2"` forces one version. The version actually
+#'   used is named in the caption and metadata.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#' @seealso [map_temperature()], [map_humidity()], [map_wind()],
+#'   [map_precipitation()].
+#' @references Field, R. D., et al. (2015). Development of a global
+#'   fire weather database. Natural Hazards and Earth System
+#'   Sciences, 15, 1407-1423,
+#'   <https://doi.org/10.5194/nhess-15-1407-2015>. van Wagner, C. E.
+#'   (1987). Development and structure of the Canadian Forest Fire
+#'   Weather Index System. Forestry Technical Report 35, Canadian
+#'   Forestry Service. Data: NASA Global Fire WEather Database,
+#'   <https://data.giss.nasa.gov/impacts/gfwed/>.
 #' @examples
 #' \dontrun{
 #' map_fire_weather()
 #' map_fire_weather(index = "dc", region = "Australia")
+#' map_fire_weather(index = "ffmc", region = "Canada",
+#'                  date = "2026-08-15", source = "merra2")
 #' }
 #' @export
 map_fire_weather <- function(
@@ -935,29 +1428,136 @@ map_fire_weather <- function(
     match.arg(legend), breaks, limits, transform, buffer,
     match.arg(clip), crs, data, data_only, title, subtitle, caption)
 }
-
-#' Map your own local data
+#' Map your own local data with the forecast map engine
 #'
-#' Draw arbitrary local data with the same engine, boundaries,
-#' projections and legend style as the forecast maps.
+#' Draws arbitrary local data with the same boundaries, projections,
+#' legend style and ggplot2 behaviour as the forecast `map_*()`
+#' functions, but with your own label, unit, palette and breaks.
 #'
-#' @details `data` may be a `terra` SpatRaster, an `sf` object
-#'   (polygons or points, first numeric column or a `value` column), a
-#'   data frame with lon/lat/value columns, or a local file path
-#'   (GeoTIFF, NetCDF, GRIB, GeoJSON, shapefile, GeoPackage, CSV).
+#' @details Unlike the indicator functions there is no fixed scale:
+#'   by default `breaks` are the 9 quantiles (0, 12.5, ..., 100
+#'   percent) of the mapped values, so colours are not comparable
+#'   between different datasets unless you supply the same `breaks`
+#'   and `limits` yourself. The caption marks the source as user
+#'   data. No hillshade is added; use [add_hillshade()] afterwards if
+#'   wanted.
+#' @param data Local data to map, one of:
+#'   * a `terra` `SpatRaster` (first layer used if several);
+#'   * an `sf`/`sfc` object of polygons or points, using its `value`
+#'     column if present, else the first numeric column;
+#'   * a data frame with longitude/latitude columns named `lon`/`lat`
+#'     (or `longitude`/`latitude`, or `x`/`y`) plus a `value` column
+#'     (or another numeric column), one row per grid point;
+#'   * a local file path: GeoTIFF (`.tif`), NetCDF (`.nc`), GRIB
+#'     (`.grib`/`.grib2`), GeoJSON (`.geojson`), shapefile (`.shp`),
+#'     GeoPackage (`.gpkg`) or CSV with lon/lat/value columns, e.g.
+#'     `data = "ndvi.tif"`.
+#'
 #'   Raster and vector input must carry a CRS; a missing CRS is an
-#'   error, never a guess. The caption marks the source as user data.
-#' @inheritParams map_temperature
-#' @param data Local data to map (see Details).
-#' @param label Legend title.
-#' @param unit Unit shown after the label, optional.
-#' @param palette Anchor colours for the ramp, from low to high.
-#' @return A ggplot object, or a SpatRaster if `data_only = TRUE`.
+#'   error, never a guess. Data are reprojected to
+#'   longitude/latitude and cropped to the region extent; point data
+#'   are rasterised onto a grid over their extent.
+#' @param label Character scalar, legend title and default plot title.
+#'   Default `"Value"`, e.g. `label = "NDVI"`.
+#' @param unit Character scalar or `NULL` (default): unit shown in
+#'   brackets after the label in the legend, e.g. `unit = "mm"` gives
+#'   legend title `"Rainfall (mm)"` for `label = "Rainfall"`.
+#' @param palette Character vector of anchor colours from low to
+#'   high, e.g. `c("#313695", "#ffffbf", "#a50026")`. Default is a
+#'   blue-yellow-red ramp. Discrete bin colours are sampled from this
+#'   ramp; the continuous bar interpolates through the anchors.
+#' @param region Region to map, one of:
+#'   * `"USA"` (default): United States preset with Alaska and Hawaii
+#'     shown as not-to-scale insets at lower left, still carrying real
+#'     data. `"US"` and `"United States of America"` select the same
+#'     preset.
+#'   * `"global"` (or `"world"`): whole world, longitude -180 to 180,
+#'     latitude -60 to 85 (Antarctica excluded), Robinson projection.
+#'   * A continent name: `"Africa"`, `"Asia"`, `"Europe"`,
+#'     `"North America"`, `"South America"` or `"Oceania"`.
+#'   * A country: ISO 3166-1 alpha-3 code (`"CHN"`, `"FRA"`), alpha-2
+#'     code (`"CN"`, `"FR"`) or English name (`"China"`, `"France"`),
+#'     case-insensitive. `"CHN"`/`"CN"`/`"China"` merge Taiwan, Hong
+#'     Kong and Macao into China for extent, clipping and admin-1
+#'     display, although Natural Earth lists them as separate
+#'     geounits. Unknown names error with near-match suggestions;
+#'     ambiguous names error asking for an ISO code.
+#'   * A named numeric bounding box of length 4 in degrees, exactly
+#'     `c(xmin = , ymin = , xmax = , ymax = )`, e.g.
+#'     `c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)`.
+#'   * An `sf`/`sfc` polygon object, transformed to EPSG:4326; its
+#'     bounding box sets the extent.
+#'
+#'   Country boundaries and first-level admin boundaries (states,
+#'   provinces) come from Natural Earth at scale 10 via rnaturalearth;
+#'   admin-1 lines are drawn when available for the country.
+#' @param legend Character scalar: `"discrete"` (default) draws fixed
+#'   colour classes with a stepped colour bar; `"continuous"` draws a
+#'   smooth gradient colour bar using the same palette anchors and the
+#'   same fixed limits, so colours stay comparable across regions and
+#'   dates either way.
+#' @param buffer Numeric scalar, degrees added on every side of the
+#'   region extent, e.g. `buffer = 2`. Default `0`. Applies to
+#'   country, continent, bounding-box and `sf` regions; ignored for
+#'   the `"global"` and United States presets, whose extents are fixed.
+#' @param clip Character scalar: `"none"` (default) shows the raster
+#'   across the whole extent, including neighbouring areas;
+#'   `"region"` masks the raster to the region boundary polygon.
+#' @param crs `NULL` (default) for automatic projection: Robinson for
+#'   `"global"`, Lambert azimuthal equal-area centred on the region
+#'   otherwise, Lambert conformal conic layout for the United States
+#'   preset. Or a PROJ string overriding it, e.g.
+#'   `crs = "+proj=robin +lon_0=0 +datum=WGS84 +units=m +no_defs"`.
+#'   The override is ignored for the United States preset, whose
+#'   inset layout fixes its projections.
+#' @param data_only Logical scalar, default `FALSE`. `TRUE` returns
+#'   the underlying raster instead of building a plot (see Value).
+#' @param title,subtitle,caption Character scalars or `NULL`
+#'   (default). `NULL` builds labels from the indicator, region, valid
+#'   window, source and cycle, e.g. title `"Air temperature at 2 m
+#'   (daily mean)"`. Supply a string to replace one, or `""` to blank
+#'   it. They can also be changed afterwards with
+#'   `+ ggplot2::labs(...)`.
+#' @param breaks `NULL` (default) uses quantile breaks of the data
+#'   (see Details); or a numeric vector of at least two increasing
+#'   values, e.g. `breaks = c(0, 0.2, 0.4, 0.6, 0.8)`. (`"auto"` is
+#'   not needed here; quantiles are already the default.)
+#' @param limits Numeric vector of length 2, `c(min, max)`, colour
+#'   scale limits; default `NULL` uses `range(breaks)`. Values
+#'   outside are squished to the end colours.
+#' @param transform Character scalar: `"identity"` (default),
+#'   `"sqrt"` or `"log1p"` colour scale transform, for skewed data.
+#' @return A `ggplot` object (class `ggplot`) with standard ggplot2
+#'   fill scale, guides, labs and [theme_forecast()] theme, so any
+#'   element can be overridden afterwards, e.g.
+#'   `+ ggplot2::scale_fill_viridis_c()`,
+#'   `+ ggplot2::guides(fill = ggplot2::guide_colourbar())`,
+#'   `+ ggplot2::theme(legend.position = "top")` or
+#'   `+ ggplot2::labs(title = "My title")`. Metadata is attached as
+#'   `attr(plot, "forecastRmap")`, a list with elements `indicator`,
+#'   `date`, `tz`, `source`, `cycle`, `region`, `preset`, `boundary`,
+#'   `crs` and `bbox` (the last two describe the main panel and are
+#'   what [add_hillshade()] reads). For the United States preset the
+#'   Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+#'   and label overrides apply to the main (contiguous US) panel only.
+#'   If `data_only = TRUE`, a `terra` `SpatRaster` in longitude/latitude
+#'   (EPSG:4326) cropped to the region, with
+#'   `attr(raster, "forecastRmap")` holding `indicator`, `region`,
+#'   `date`, `tz`, `source` and `cycle`; no plot is built.
+#'   For `map_custom()` the metadata holds `indicator = "custom"` and
+#'   `source = "User data"` (no date/cycle), and `data_only = TRUE`
+#'   returns the coerced raster without metadata attributes.
+#' @seealso [map_temperature()] for the shared arguments and for
+#'   mapping local data on a fixed indicator scale via its `data`
+#'   argument; [add_hillshade()], [theme_forecast()].
 #' @examples
 #' grid <- expand.grid(lon = seq(100, 120, by = 2),
 #'                     lat = seq(25, 40, by = 2))
-#' grid$value <- grid$lon + grid$lat
+#' grid$value <- sin(grid$lon / 10) + cos(grid$lat / 10)
 #' map_custom(grid, label = "Example index", region = "CHN")
+#' map_custom(grid, label = "Example index", unit = "units",
+#'            region = "CHN", legend = "continuous",
+#'            breaks = c(-2, -1, 0, 1, 2))
 #' @export
 map_custom <- function(
   data,

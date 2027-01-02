@@ -2,7 +2,7 @@
 % Please edit documentation in R/map-functions.R
 \name{map_custom}
 \alias{map_custom}
-\title{Map your own local data}
+\title{Map your own local data with the forecast map engine}
 \usage{
 map_custom(
   data,
@@ -25,66 +25,156 @@ map_custom(
 )
 }
 \arguments{
-\item{data}{Local data to map (see Details).}
+\item{data}{Local data to map, one of:
+\itemize{
+\item a \code{terra} \code{SpatRaster} (first layer used if several);
+\item an \code{sf}/\code{sfc} object of polygons or points, using its \code{value}
+column if present, else the first numeric column;
+\item a data frame with longitude/latitude columns named \code{lon}/\code{lat}
+(or \code{longitude}/\code{latitude}, or \code{x}/\code{y}) plus a \code{value} column
+(or another numeric column), one row per grid point;
+\item a local file path: GeoTIFF (\code{.tif}), NetCDF (\code{.nc}), GRIB
+(\code{.grib}/\code{.grib2}), GeoJSON (\code{.geojson}), shapefile (\code{.shp}),
+GeoPackage (\code{.gpkg}) or CSV with lon/lat/value columns, e.g.
+\code{data = "ndvi.tif"}.
+}
 
-\item{label}{Legend title.}
+Raster and vector input must carry a CRS; a missing CRS is an
+error, never a guess. Data are reprojected to
+longitude/latitude and cropped to the region extent; point data
+are rasterised onto a grid over their extent.}
 
-\item{unit}{Unit shown after the label, optional.}
+\item{label}{Character scalar, legend title and default plot title.
+Default \code{"Value"}, e.g. \code{label = "NDVI"}.}
 
-\item{palette}{Anchor colours for the ramp, from low to high.}
+\item{unit}{Character scalar or \code{NULL} (default): unit shown in
+brackets after the label in the legend, e.g. \code{unit = "mm"} gives
+legend title \code{"Rainfall (mm)"} for \code{label = "Rainfall"}.}
 
-\item{region}{Region to map: `"USA"` (default, with Alaska/Hawaii
-insets), `"global"`, a continent name, a country ISO 3166-1
-alpha-3/alpha-2 code or English name (`"CHN"` merges Taiwan, Hong
-Kong and Macao), a named bounding box
-`c(xmin, ymin, xmax, ymax)` in degrees, or an `sf` polygon.}
+\item{palette}{Character vector of anchor colours from low to
+high, e.g. \code{c("#313695", "#ffffbf", "#a50026")}. Default is a
+blue-yellow-red ramp. Discrete bin colours are sampled from this
+ramp; the continuous bar interpolates through the anchors.}
 
-\item{legend}{`"discrete"` (default, fixed colour classes) or
-`"continuous"` (smooth gradient colour bar with the same palette,
-anchors and fixed limits).}
+\item{region}{Region to map, one of:
+\itemize{
+\item \code{"USA"} (default): United States preset with Alaska and Hawaii
+shown as not-to-scale insets at lower left, still carrying real
+data. \code{"US"} and \code{"United States of America"} select the same
+preset.
+\item \code{"global"} (or \code{"world"}): whole world, longitude -180 to 180,
+latitude -60 to 85 (Antarctica excluded), Robinson projection.
+\item A continent name: \code{"Africa"}, \code{"Asia"}, \code{"Europe"},
+\code{"North America"}, \code{"South America"} or \code{"Oceania"}.
+\item A country: ISO 3166-1 alpha-3 code (\code{"CHN"}, \code{"FRA"}), alpha-2
+code (\code{"CN"}, \code{"FR"}) or English name (\code{"China"}, \code{"France"}),
+case-insensitive. \code{"CHN"}/\code{"CN"}/\code{"China"} merge Taiwan, Hong
+Kong and Macao into China for extent, clipping and admin-1
+display, although Natural Earth lists them as separate
+geounits. Unknown names error with near-match suggestions;
+ambiguous names error asking for an ISO code.
+\item A named numeric bounding box of length 4 in degrees, exactly
+\code{c(xmin = , ymin = , xmax = , ymax = )}, e.g.
+\code{c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)}.
+\item An \code{sf}/\code{sfc} polygon object, transformed to EPSG:4326; its
+bounding box sets the extent.
+}
 
-\item{breaks}{Legend breaks; fixed per indicator by default so colours
-are comparable across regions and dates. `"auto"` uses data-driven
-quantile breaks, or supply a numeric vector.}
+Country boundaries and first-level admin boundaries (states,
+provinces) come from Natural Earth at scale 10 via rnaturalearth;
+admin-1 lines are drawn when available for the country.}
 
-\item{limits}{Colour scale limits; defaults to the break range.}
+\item{legend}{Character scalar: \code{"discrete"} (default) draws fixed
+colour classes with a stepped colour bar; \code{"continuous"} draws a
+smooth gradient colour bar using the same palette anchors and the
+same fixed limits, so colours stay comparable across regions and
+dates either way.}
 
-\item{transform}{Scale transform for the continuous legend:
-`"identity"`, `"sqrt"` or `"log1p"`. Defaults per indicator.}
+\item{breaks}{\code{NULL} (default) uses quantile breaks of the data
+(see Details); or a numeric vector of at least two increasing
+values, e.g. \code{breaks = c(0, 0.2, 0.4, 0.6, 0.8)}. (\code{"auto"} is
+not needed here; quantiles are already the default.)}
 
-\item{buffer}{Degrees added around a country/continent extent.}
+\item{limits}{Numeric vector of length 2, \code{c(min, max)}, colour
+scale limits; default \code{NULL} uses \code{range(breaks)}. Values
+outside are squished to the end colours.}
 
-\item{clip}{`"none"` (default, show surrounding context) or `"region"`
-(mask the raster to the region boundary).}
+\item{transform}{Character scalar: \code{"identity"} (default),
+\code{"sqrt"} or \code{"log1p"} colour scale transform, for skewed data.}
 
-\item{crs}{Projection override (PROJ string). Default: Robinson for
-global, Lambert azimuthal equal-area centred on the region, LCC
-layout for the US preset.}
+\item{buffer}{Numeric scalar, degrees added on every side of the
+region extent, e.g. \code{buffer = 2}. Default \code{0}. Applies to
+country, continent, bounding-box and \code{sf} regions; ignored for
+the \code{"global"} and United States presets, whose extents are fixed.}
 
-\item{data_only}{Return the underlying SpatRaster instead of a plot.}
+\item{clip}{Character scalar: \code{"none"} (default) shows the raster
+across the whole extent, including neighbouring areas;
+\code{"region"} masks the raster to the region boundary polygon.}
 
-\item{title, subtitle, caption}{Plot labels; defaults describe the
-indicator, region, valid window and source. All can also be changed
-afterwards with `+ ggplot2::labs(...)`.}
+\item{crs}{\code{NULL} (default) for automatic projection: Robinson for
+\code{"global"}, Lambert azimuthal equal-area centred on the region
+otherwise, Lambert conformal conic layout for the United States
+preset. Or a PROJ string overriding it, e.g.
+\code{crs = "+proj=robin +lon_0=0 +datum=WGS84 +units=m +no_defs"}.
+The override is ignored for the United States preset, whose
+inset layout fixes its projections.}
+
+\item{data_only}{Logical scalar, default \code{FALSE}. \code{TRUE} returns
+the underlying raster instead of building a plot (see Value).}
+
+\item{title, subtitle, caption}{Character scalars or \code{NULL}
+(default). \code{NULL} builds labels from the indicator, region, valid
+window, source and cycle, e.g. title \code{"Air temperature at 2 m (daily mean)"}. Supply a string to replace one, or \code{""} to blank
+it. They can also be changed afterwards with
+\code{+ ggplot2::labs(...)}.}
 }
 \value{
-A ggplot object, or a SpatRaster if `data_only = TRUE`.
+A \code{ggplot} object (class \code{ggplot}) with standard ggplot2
+fill scale, guides, labs and \code{\link[=theme_forecast]{theme_forecast()}} theme, so any
+element can be overridden afterwards, e.g.
+\code{+ ggplot2::scale_fill_viridis_c()},
+\code{+ ggplot2::guides(fill = ggplot2::guide_colourbar())},
+\code{+ ggplot2::theme(legend.position = "top")} or
+\code{+ ggplot2::labs(title = "My title")}. Metadata is attached as
+\code{attr(plot, "forecastRmap")}, a list with elements \code{indicator},
+\code{date}, \code{tz}, \code{source}, \code{cycle}, \code{region}, \code{preset}, \code{boundary},
+\code{crs} and \code{bbox} (the last two describe the main panel and are
+what \code{\link[=add_hillshade]{add_hillshade()}} reads). For the United States preset the
+Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+and label overrides apply to the main (contiguous US) panel only.
+If \code{data_only = TRUE}, a \code{terra} \code{SpatRaster} in longitude/latitude
+(EPSG:4326) cropped to the region, with
+\code{attr(raster, "forecastRmap")} holding \code{indicator}, \code{region},
+\code{date}, \code{tz}, \code{source} and \code{cycle}; no plot is built.
+For \code{map_custom()} the metadata holds \code{indicator = "custom"} and
+\code{source = "User data"} (no date/cycle), and \code{data_only = TRUE}
+returns the coerced raster without metadata attributes.
 }
 \description{
-Draw arbitrary local data with the same engine, boundaries,
-projections and legend style as the forecast maps.
+Draws arbitrary local data with the same boundaries, projections,
+legend style and ggplot2 behaviour as the forecast \verb{map_*()}
+functions, but with your own label, unit, palette and breaks.
 }
 \details{
-`data` may be a `terra` SpatRaster, an `sf` object
-  (polygons or points, first numeric column or a `value` column), a
-  data frame with lon/lat/value columns, or a local file path
-  (GeoTIFF, NetCDF, GRIB, GeoJSON, shapefile, GeoPackage, CSV).
-  Raster and vector input must carry a CRS; a missing CRS is an
-  error, never a guess. The caption marks the source as user data.
+Unlike the indicator functions there is no fixed scale:
+by default \code{breaks} are the 9 quantiles (0, 12.5, ..., 100
+percent) of the mapped values, so colours are not comparable
+between different datasets unless you supply the same \code{breaks}
+and \code{limits} yourself. The caption marks the source as user
+data. No hillshade is added; use \code{\link[=add_hillshade]{add_hillshade()}} afterwards if
+wanted.
 }
 \examples{
 grid <- expand.grid(lon = seq(100, 120, by = 2),
                     lat = seq(25, 40, by = 2))
-grid$value <- grid$lon + grid$lat
+grid$value <- sin(grid$lon / 10) + cos(grid$lat / 10)
 map_custom(grid, label = "Example index", region = "CHN")
+map_custom(grid, label = "Example index", unit = "units",
+           region = "CHN", legend = "continuous",
+           breaks = c(-2, -1, 0, 1, 2))
+}
+\seealso{
+\code{\link[=map_temperature]{map_temperature()}} for the shared arguments and for
+mapping local data on a fixed indicator scale via its \code{data}
+argument; \code{\link[=add_hillshade]{add_hillshade()}}, \code{\link[=theme_forecast]{theme_forecast()}}.
 }

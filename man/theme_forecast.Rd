@@ -7,19 +7,34 @@
 theme_forecast(base_size = 11, ...)
 }
 \arguments{
-\item{base_size}{Base font size.}
+\item{base_size}{Numeric scalar, base font size in points.
+Default \code{11}; title, subtitle, caption and legend text scale
+from it.}
 
-\item{...}{Passed to [ggplot2::theme_minimal()].}
+\item{...}{Additional arguments passed to
+\code{\link[ggplot2:ggtheme]{ggplot2::theme_minimal()}}, e.g. \code{base_family = "serif"}.}
 }
 \value{
-A ggplot2 theme object.
+A ggplot2 \code{theme} object, to add to a plot with \code{+}.
 }
 \description{
-A minimal ggplot2 theme used by every map in this package: no axes or
-grid, bold left-aligned title, small grey caption, legend on the right.
-Exported so users can reuse it or tweak it, for example
-`theme_forecast() + theme(legend.position = "top")`.
+The minimal ggplot2 theme applied by every map in this package: no
+axes or grid, bold left-aligned title, small grey caption, legend
+on the right, white backgrounds.
+}
+\details{
+Exported so users can reuse it on their own plots or tweak
+a returned map, for example
+\code{map_temperature() + theme_forecast(base_size = 13)} or
+\code{theme_forecast() + ggplot2::theme(legend.position = "top")}.
+Because returned maps are ordinary ggplot objects, adding this
+theme (or any other) replaces the theme elements it sets.
 }
 \examples{
 theme_forecast()
+theme_forecast(base_size = 13) +
+  ggplot2::theme(legend.position = "bottom")
+}
+\seealso{
+\code{\link[=map_temperature]{map_temperature()}}, \code{\link[=map_custom]{map_custom()}}, \code{\link[=add_hillshade]{add_hillshade()}}.
 }

@@ -2,7 +2,7 @@
 % Please edit documentation in R/map-functions.R
 \name{map_precipitation}
 \alias{map_precipitation}
-\title{Map 24-hour precipitation total}
+\title{Map 24-hour precipitation total, classified by phase}
 \usage{
 map_precipitation(
   region = "USA",
@@ -26,91 +26,207 @@ map_precipitation(
 )
 }
 \arguments{
-\item{region}{Region to map: `"USA"` (default, with Alaska/Hawaii
-insets), `"global"`, a continent name, a country ISO 3166-1
-alpha-3/alpha-2 code or English name (`"CHN"` merges Taiwan, Hong
-Kong and Macao), a named bounding box
-`c(xmin, ymin, xmax, ymax)` in degrees, or an `sf` polygon.}
+\item{region}{Region to map, one of:
+\itemize{
+\item \code{"USA"} (default): United States preset with Alaska and Hawaii
+shown as not-to-scale insets at lower left, still carrying real
+data. \code{"US"} and \code{"United States of America"} select the same
+preset.
+\item \code{"global"} (or \code{"world"}): whole world, longitude -180 to 180,
+latitude -60 to 85 (Antarctica excluded), Robinson projection.
+\item A continent name: \code{"Africa"}, \code{"Asia"}, \code{"Europe"},
+\code{"North America"}, \code{"South America"} or \code{"Oceania"}.
+\item A country: ISO 3166-1 alpha-3 code (\code{"CHN"}, \code{"FRA"}), alpha-2
+code (\code{"CN"}, \code{"FR"}) or English name (\code{"China"}, \code{"France"}),
+case-insensitive. \code{"CHN"}/\code{"CN"}/\code{"China"} merge Taiwan, Hong
+Kong and Macao into China for extent, clipping and admin-1
+display, although Natural Earth lists them as separate
+geounits. Unknown names error with near-match suggestions;
+ambiguous names error asking for an ISO code.
+\item A named numeric bounding box of length 4 in degrees, exactly
+\code{c(xmin = , ymin = , xmax = , ymax = )}, e.g.
+\code{c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)}.
+\item An \code{sf}/\code{sfc} polygon object, transformed to EPSG:4326; its
+bounding box sets the extent.
+}
 
-\item{date}{Valid date the map describes (default tomorrow).}
+Country boundaries and first-level admin boundaries (states,
+provinces) come from Natural Earth at scale 10 via rnaturalearth;
+admin-1 lines are drawn when available for the country.}
 
-\item{tz}{Time zone of the 24-hour aggregation window, default
-`"UTC"` so maps are comparable across countries. For a single
-country pass its time zone, e.g. `"Asia/Shanghai"`. Multi-time-zone
-countries aggregate in this single time zone.}
+\item{date}{Valid date the map describes (not the model run date):
+a single \code{Date} or a character string \code{"YYYY-MM-DD"}, e.g.
+\code{date = "2027-01-03"}. Default \code{Sys.Date() + 1} (tomorrow). The
+aggregation window is 00:00 on \code{date} to 00:00 next day in \code{tz}.}
 
-\item{cycle}{GFS cycle: `"auto"` (default, latest published cycle
-covering the window) or 0, 6, 12, 18 (UTC).}
+\item{tz}{Character scalar, an IANA time zone name such as \code{"UTC"}
+(default), \code{"Asia/Shanghai"} or \code{"America/New_York"}; invalid
+names error. The default \code{"UTC"} keeps maps comparable across
+countries; for a single country pass its local time zone so the
+window is the local day. Multi-time-zone countries still aggregate
+in this single time zone.}
 
-\item{init_time}{Explicit GFS initialisation time (UTC), overriding
-`cycle`, for reproducibility.}
+\item{cycle}{GFS cycle selection: \code{"auto"} (default) picks the
+latest cycle already published on NOMADS (about 6 hours after the
+cycle time) that starts no later than the window start. Or a
+numeric cycle hour, one of \code{0}, \code{6}, \code{12}, \code{18} (UTC), taken on
+the UTC date the window starts, stepped back one day if it would
+start after the window. Ignored when \code{data} is supplied.}
 
-\item{legend}{`"discrete"` (default, fixed colour classes) or
-`"continuous"` (smooth gradient colour bar with the same palette,
-anchors and fixed limits).}
+\item{init_time}{\code{NULL} (default) or an explicit GFS initialisation
+time as \code{POSIXct} or a character string in UTC, e.g.
+\code{init_time = "2027-01-02 00:00:00"}. Overrides \code{cycle}; use it to
+reproduce a map from a specific model run. The window must start
+at or after \code{init_time}, otherwise an error is raised.}
 
-\item{breaks}{Legend breaks; fixed per indicator by default so colours
-are comparable across regions and dates. `"auto"` uses data-driven
-quantile breaks, or supply a numeric vector.}
+\item{legend}{Character scalar: \code{"discrete"} (default) draws fixed
+colour classes with a stepped colour bar; \code{"continuous"} draws a
+smooth gradient colour bar using the same palette anchors and the
+same fixed limits, so colours stay comparable across regions and
+dates either way.}
 
-\item{limits}{Colour scale limits; defaults to the break range.}
+\item{breaks}{Legend breaks. \code{NULL} (default) uses the fixed breaks
+for the indicator (listed in Details), so the same colour means
+the same value on every map. \code{"auto"} uses data-driven quantile
+breaks (9 quantiles of the mapped values). Or a numeric vector of
+at least two increasing values, e.g. \code{breaks = c(0, 10, 20, 30)}.}
 
-\item{transform}{Scale transform for the continuous legend:
-`"identity"`, `"sqrt"` or `"log1p"`. Defaults per indicator.}
+\item{limits}{Numeric vector of length 2, \code{c(min, max)}, giving the
+colour scale limits, e.g. \code{limits = c(-10, 35)}. Default \code{NULL}
+uses \code{range(breaks)}. Values outside the limits are squished to
+the end colours, not dropped.}
 
-\item{buffer}{Degrees added around a country/continent extent.}
+\item{transform}{Character scalar or \code{NULL}: colour scale transform
+\code{"identity"}, \code{"sqrt"} or \code{"log1p"}. \code{NULL} (default) uses the
+indicator's own default (\code{"sqrt"} for precipitation, PM2.5, PM10
+and the skewed fire indices FWI/DMC/ISI/BUI, \code{"identity"}
+otherwise). It shapes the continuous colour bar and the sampling
+of discrete bin colours.}
 
-\item{clip}{`"none"` (default, show surrounding context) or `"region"`
-(mask the raster to the region boundary).}
+\item{buffer}{Numeric scalar, degrees added on every side of the
+region extent, e.g. \code{buffer = 2}. Default \code{0}. Applies to
+country, continent, bounding-box and \code{sf} regions; ignored for
+the \code{"global"} and United States presets, whose extents are fixed.}
 
-\item{crs}{Projection override (PROJ string). Default: Robinson for
-global, Lambert azimuthal equal-area centred on the region, LCC
-layout for the US preset.}
+\item{clip}{Character scalar: \code{"none"} (default) shows the raster
+across the whole extent, including neighbouring areas;
+\code{"region"} masks the raster to the region boundary polygon.}
 
-\item{data}{Optional local data instead of downloading: a `terra`
-SpatRaster, an `sf` object, a data frame with lon/lat/value
-columns, or a local file path (GeoTIFF, NetCDF, GRIB, GeoJSON,
-shapefile, GeoPackage, CSV). Values must already be in the
-indicator's unit; the caption marks the source as user data.
-Raster/vector input must carry a CRS.}
+\item{crs}{\code{NULL} (default) for automatic projection: Robinson for
+\code{"global"}, Lambert azimuthal equal-area centred on the region
+otherwise, Lambert conformal conic layout for the United States
+preset. Or a PROJ string overriding it, e.g.
+\code{crs = "+proj=robin +lon_0=0 +datum=WGS84 +units=m +no_defs"}.
+The override is ignored for the United States preset, whose
+inset layout fixes its projections.}
 
-\item{data_only}{Return the underlying SpatRaster instead of a plot.}
+\item{data}{\code{NULL} (default) downloads the forecast. Supply local
+data instead to draw it with this indicator's fixed scale and
+legend; values must already be in the indicator's unit (the
+package does not guess or convert units) and the caption marks
+the source as user data. Accepted types:
+\itemize{
+\item a \code{terra} \code{SpatRaster} (first layer used if several);
+\item an \code{sf}/\code{sfc} object of polygons or points, using its \code{value}
+column if present, else the first numeric column;
+\item a data frame with longitude/latitude columns named \code{lon}/\code{lat}
+(or \code{longitude}/\code{latitude}, or \code{x}/\code{y}) plus a \code{value} column
+(or another numeric column);
+\item a local file path: GeoTIFF (\code{.tif}), NetCDF (\code{.nc}), GRIB
+(\code{.grib}/\code{.grib2}), GeoJSON (\code{.geojson}), shapefile (\code{.shp}),
+GeoPackage (\code{.gpkg}) or CSV with lon/lat/value columns.
+}
 
-\item{classified}{Classify into rain/sleet/snow (default) or draw the
-amount only.}
+Raster and vector input must carry a CRS; a missing CRS is an
+error, never a guess. Data are reprojected to longitude/latitude
+and cropped to the region extent. When \code{data} is supplied,
+\code{date}, \code{tz}, \code{cycle} and \code{init_time} do not affect the values.}
 
-\item{title, subtitle, caption}{Plot labels; defaults describe the
-indicator, region, valid window and source. All can also be changed
-afterwards with `+ ggplot2::labs(...)`.}
+\item{data_only}{Logical scalar, default \code{FALSE}. \code{TRUE} returns
+the underlying raster instead of building a plot (see Value).}
+
+\item{classified}{Logical scalar, default \code{TRUE}: classify into
+rain/sleet/snow as described in Details. \code{FALSE} draws the amount
+only. Only takes effect for downloaded data with
+\code{legend = "discrete"}.}
+
+\item{title, subtitle, caption}{Character scalars or \code{NULL}
+(default). \code{NULL} builds labels from the indicator, region, valid
+window, source and cycle, e.g. title \code{"Air temperature at 2 m (daily mean)"}. Supply a string to replace one, or \code{""} to blank
+it. They can also be changed afterwards with
+\code{+ ggplot2::labs(...)}.}
 }
 \value{
-A ggplot object, or a `terra` SpatRaster if `data_only = TRUE`.
+A \code{ggplot} object (class \code{ggplot}) with standard ggplot2
+fill scale, guides, labs and \code{\link[=theme_forecast]{theme_forecast()}} theme, so any
+element can be overridden afterwards, e.g.
+\code{+ ggplot2::scale_fill_viridis_c()},
+\code{+ ggplot2::guides(fill = ggplot2::guide_colourbar())},
+\code{+ ggplot2::theme(legend.position = "top")} or
+\code{+ ggplot2::labs(title = "My title")}. Metadata is attached as
+\code{attr(plot, "forecastRmap")}, a list with elements \code{indicator},
+\code{date}, \code{tz}, \code{source}, \code{cycle}, \code{region}, \code{preset}, \code{boundary},
+\code{crs} and \code{bbox} (the last two describe the main panel and are
+what \code{\link[=add_hillshade]{add_hillshade()}} reads). For the United States preset the
+Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+and label overrides apply to the main (contiguous US) panel only.
+If \code{data_only = TRUE}, a \code{terra} \code{SpatRaster} in longitude/latitude
+(EPSG:4326) cropped to the region, with
+\code{attr(raster, "forecastRmap")} holding \code{indicator}, \code{region},
+\code{date}, \code{tz}, \code{source} and \code{cycle}; no plot is built.
+Note: for the classified form, \code{data_only = TRUE} returns the
+classified code raster (phase times the number of amount classes
+plus amount class), not mm; use \code{classified = FALSE} or
+\code{legend = "continuous"} to get the amount raster in mm.
 }
 \description{
-Daily precipitation total (APCP) from the NOAA GFS forecast, classified
-into rain, sleet and snow by the daily mean 2 m temperature when
-`classified = TRUE` (the default). With `legend = "continuous"` the
-amount is drawn as a smooth gradient instead; the classified form is
-discrete only, because its colours encode phase as well as amount.
+Downloads the NOAA GFS daily precipitation total for any region and
+draws it with a fixed colour scale, by default classified into
+rain, sleet and snow.
 }
 \details{
-Definition: total precipitation (rain plus melted snow) over
-  the 24-hour window, in mm (1 kg/m\eqn{^2} = 1 mm). Source variable:
-  GFS `APCP` at the surface, summed from 6-hour accumulation buckets
-  with overlap weights when the window is offset from the cycle grid.
-  Phase classes use daily mean 2 m temperature: snow at or below
-  0 \eqn{^\circ}C, sleet between 0 and 2 \eqn{^\circ}C, rain above
-  2 \eqn{^\circ}C. This is a model forecast field, not observed
-  precipitation; small totals (below about 0.1 mm) are not meaningful.
+Definition: total precipitation (rain plus melted snow)
+over the 24-hour window, in mm (1 kg/m^2 = 1 mm). Source
+variable: GFS \code{APCP} at the surface on the 0.25 degree grid,
+summed from 6-hour accumulation buckets with overlap weights when
+the window is offset from the cycle grid. Totals below 0.1 mm are
+treated as no precipitation and left blank. Fixed legend breaks
+are 0, 0.1, 1, 2.5, 5, 10, 25, 50, 100 mm.
+
+With \code{classified = TRUE} and the discrete legend, each amount
+class is coloured by phase, judged from the daily mean 2 m
+temperature (\code{TMP}): snow at or below 0 degrees C, sleet above 0
+and at or below 2 degrees C, rain above 2 degrees C. The
+classified form is discrete only, because its colours encode
+phase as well as amount: with \code{legend = "continuous"} the amount
+is drawn as a smooth gradient and classification is skipped.
+Custom \code{breaks}/\code{limits}/\code{transform} likewise apply only to the
+unclassified form. With local \code{data}, no phase classification is
+possible and the amount is drawn unclassified.
+
+This is a model forecast field, not observed precipitation;
+convective detail below 0.25 degree resolution is not resolved
+and small totals are not meaningful. Valid range and caching are
+as for \code{\link[=map_temperature]{map_temperature()}}.
 }
 \examples{
 \dontrun{
 map_precipitation()
 map_precipitation(region = "CHN", tz = "Asia/Shanghai")
 map_precipitation(region = "global", legend = "continuous")
+map_precipitation(classified = FALSE, breaks = c(0, 5, 10, 25, 50))
 }
 }
 \references{
 NOAA Global Forecast System (GFS),
-  \url{https://www.nco.ncep.noaa.gov/pmb/products/gfs/}.
+\url{https://www.nco.ncep.noaa.gov/pmb/products/gfs/}; data are fetched
+through the NOMADS GRIB filter,
+\url{https://nomads.ncep.noaa.gov/info.php?page=gribfilter}.
+Boundaries: Natural Earth, \url{https://www.naturalearthdata.com/},
+via the rnaturalearth package,
+\url{https://docs.ropensci.org/rnaturalearth/}.
+}
+\seealso{
+\code{\link[=map_temperature]{map_temperature()}}, \code{\link[=map_soil_moisture]{map_soil_moisture()}},
+\code{\link[=map_evaporation]{map_evaporation()}}, \code{\link[=add_hillshade]{add_hillshade()}}.
 }

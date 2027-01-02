@@ -2,7 +2,7 @@
 % Please edit documentation in R/map-functions.R
 \name{map_humidity}
 \alias{map_humidity}
-\title{Map humidity: relative humidity or dew point at 2 m}
+\title{Map relative humidity or dew point temperature at 2 m}
 \usage{
 map_humidity(
   variable = c("relative", "dew_point"),
@@ -27,84 +27,193 @@ map_humidity(
 )
 }
 \arguments{
-\item{variable}{`"relative"` (default) or `"dew_point"`.}
+\item{variable}{Character scalar: \code{"relative"} (default) maps
+relative humidity in percent; \code{"dew_point"} maps dew point
+temperature in degrees Celsius.}
 
-\item{stat}{Aggregation for relative humidity: `"mean"` or `"min"`.}
+\item{stat}{Character scalar: \code{"mean"} (default) or \code{"min"},
+aggregation for relative humidity only; ignored when
+\code{variable = "dew_point"}.}
 
-\item{region}{Region to map: `"USA"` (default, with Alaska/Hawaii
-insets), `"global"`, a continent name, a country ISO 3166-1
-alpha-3/alpha-2 code or English name (`"CHN"` merges Taiwan, Hong
-Kong and Macao), a named bounding box
-`c(xmin, ymin, xmax, ymax)` in degrees, or an `sf` polygon.}
+\item{region}{Region to map, one of:
+\itemize{
+\item \code{"USA"} (default): United States preset with Alaska and Hawaii
+shown as not-to-scale insets at lower left, still carrying real
+data. \code{"US"} and \code{"United States of America"} select the same
+preset.
+\item \code{"global"} (or \code{"world"}): whole world, longitude -180 to 180,
+latitude -60 to 85 (Antarctica excluded), Robinson projection.
+\item A continent name: \code{"Africa"}, \code{"Asia"}, \code{"Europe"},
+\code{"North America"}, \code{"South America"} or \code{"Oceania"}.
+\item A country: ISO 3166-1 alpha-3 code (\code{"CHN"}, \code{"FRA"}), alpha-2
+code (\code{"CN"}, \code{"FR"}) or English name (\code{"China"}, \code{"France"}),
+case-insensitive. \code{"CHN"}/\code{"CN"}/\code{"China"} merge Taiwan, Hong
+Kong and Macao into China for extent, clipping and admin-1
+display, although Natural Earth lists them as separate
+geounits. Unknown names error with near-match suggestions;
+ambiguous names error asking for an ISO code.
+\item A named numeric bounding box of length 4 in degrees, exactly
+\code{c(xmin = , ymin = , xmax = , ymax = )}, e.g.
+\code{c(xmin = 70, ymin = 15, xmax = 140, ymax = 55)}.
+\item An \code{sf}/\code{sfc} polygon object, transformed to EPSG:4326; its
+bounding box sets the extent.
+}
 
-\item{date}{Valid date the map describes (default tomorrow).}
+Country boundaries and first-level admin boundaries (states,
+provinces) come from Natural Earth at scale 10 via rnaturalearth;
+admin-1 lines are drawn when available for the country.}
 
-\item{tz}{Time zone of the 24-hour aggregation window, default
-`"UTC"` so maps are comparable across countries. For a single
-country pass its time zone, e.g. `"Asia/Shanghai"`. Multi-time-zone
-countries aggregate in this single time zone.}
+\item{date}{Valid date the map describes (not the model run date):
+a single \code{Date} or a character string \code{"YYYY-MM-DD"}, e.g.
+\code{date = "2027-01-03"}. Default \code{Sys.Date() + 1} (tomorrow). The
+aggregation window is 00:00 on \code{date} to 00:00 next day in \code{tz}.}
 
-\item{cycle}{GFS cycle: `"auto"` (default, latest published cycle
-covering the window) or 0, 6, 12, 18 (UTC).}
+\item{tz}{Character scalar, an IANA time zone name such as \code{"UTC"}
+(default), \code{"Asia/Shanghai"} or \code{"America/New_York"}; invalid
+names error. The default \code{"UTC"} keeps maps comparable across
+countries; for a single country pass its local time zone so the
+window is the local day. Multi-time-zone countries still aggregate
+in this single time zone.}
 
-\item{init_time}{Explicit GFS initialisation time (UTC), overriding
-`cycle`, for reproducibility.}
+\item{cycle}{GFS cycle selection: \code{"auto"} (default) picks the
+latest cycle already published on NOMADS (about 6 hours after the
+cycle time) that starts no later than the window start. Or a
+numeric cycle hour, one of \code{0}, \code{6}, \code{12}, \code{18} (UTC), taken on
+the UTC date the window starts, stepped back one day if it would
+start after the window. Ignored when \code{data} is supplied.}
 
-\item{legend}{`"discrete"` (default, fixed colour classes) or
-`"continuous"` (smooth gradient colour bar with the same palette,
-anchors and fixed limits).}
+\item{init_time}{\code{NULL} (default) or an explicit GFS initialisation
+time as \code{POSIXct} or a character string in UTC, e.g.
+\code{init_time = "2027-01-02 00:00:00"}. Overrides \code{cycle}; use it to
+reproduce a map from a specific model run. The window must start
+at or after \code{init_time}, otherwise an error is raised.}
 
-\item{breaks}{Legend breaks; fixed per indicator by default so colours
-are comparable across regions and dates. `"auto"` uses data-driven
-quantile breaks, or supply a numeric vector.}
+\item{legend}{Character scalar: \code{"discrete"} (default) draws fixed
+colour classes with a stepped colour bar; \code{"continuous"} draws a
+smooth gradient colour bar using the same palette anchors and the
+same fixed limits, so colours stay comparable across regions and
+dates either way.}
 
-\item{limits}{Colour scale limits; defaults to the break range.}
+\item{breaks}{Legend breaks. \code{NULL} (default) uses the fixed breaks
+for the indicator (listed in Details), so the same colour means
+the same value on every map. \code{"auto"} uses data-driven quantile
+breaks (9 quantiles of the mapped values). Or a numeric vector of
+at least two increasing values, e.g. \code{breaks = c(0, 10, 20, 30)}.}
 
-\item{transform}{Scale transform for the continuous legend:
-`"identity"`, `"sqrt"` or `"log1p"`. Defaults per indicator.}
+\item{limits}{Numeric vector of length 2, \code{c(min, max)}, giving the
+colour scale limits, e.g. \code{limits = c(-10, 35)}. Default \code{NULL}
+uses \code{range(breaks)}. Values outside the limits are squished to
+the end colours, not dropped.}
 
-\item{buffer}{Degrees added around a country/continent extent.}
+\item{transform}{Character scalar or \code{NULL}: colour scale transform
+\code{"identity"}, \code{"sqrt"} or \code{"log1p"}. \code{NULL} (default) uses the
+indicator's own default (\code{"sqrt"} for precipitation, PM2.5, PM10
+and the skewed fire indices FWI/DMC/ISI/BUI, \code{"identity"}
+otherwise). It shapes the continuous colour bar and the sampling
+of discrete bin colours.}
 
-\item{clip}{`"none"` (default, show surrounding context) or `"region"`
-(mask the raster to the region boundary).}
+\item{buffer}{Numeric scalar, degrees added on every side of the
+region extent, e.g. \code{buffer = 2}. Default \code{0}. Applies to
+country, continent, bounding-box and \code{sf} regions; ignored for
+the \code{"global"} and United States presets, whose extents are fixed.}
 
-\item{crs}{Projection override (PROJ string). Default: Robinson for
-global, Lambert azimuthal equal-area centred on the region, LCC
-layout for the US preset.}
+\item{clip}{Character scalar: \code{"none"} (default) shows the raster
+across the whole extent, including neighbouring areas;
+\code{"region"} masks the raster to the region boundary polygon.}
 
-\item{data}{Optional local data instead of downloading: a `terra`
-SpatRaster, an `sf` object, a data frame with lon/lat/value
-columns, or a local file path (GeoTIFF, NetCDF, GRIB, GeoJSON,
-shapefile, GeoPackage, CSV). Values must already be in the
-indicator's unit; the caption marks the source as user data.
-Raster/vector input must carry a CRS.}
+\item{crs}{\code{NULL} (default) for automatic projection: Robinson for
+\code{"global"}, Lambert azimuthal equal-area centred on the region
+otherwise, Lambert conformal conic layout for the United States
+preset. Or a PROJ string overriding it, e.g.
+\code{crs = "+proj=robin +lon_0=0 +datum=WGS84 +units=m +no_defs"}.
+The override is ignored for the United States preset, whose
+inset layout fixes its projections.}
 
-\item{data_only}{Return the underlying SpatRaster instead of a plot.}
+\item{data}{\code{NULL} (default) downloads the forecast. Supply local
+data instead to draw it with this indicator's fixed scale and
+legend; values must already be in the indicator's unit (the
+package does not guess or convert units) and the caption marks
+the source as user data. Accepted types:
+\itemize{
+\item a \code{terra} \code{SpatRaster} (first layer used if several);
+\item an \code{sf}/\code{sfc} object of polygons or points, using its \code{value}
+column if present, else the first numeric column;
+\item a data frame with longitude/latitude columns named \code{lon}/\code{lat}
+(or \code{longitude}/\code{latitude}, or \code{x}/\code{y}) plus a \code{value} column
+(or another numeric column);
+\item a local file path: GeoTIFF (\code{.tif}), NetCDF (\code{.nc}), GRIB
+(\code{.grib}/\code{.grib2}), GeoJSON (\code{.geojson}), shapefile (\code{.shp}),
+GeoPackage (\code{.gpkg}) or CSV with lon/lat/value columns.
+}
 
-\item{title, subtitle, caption}{Plot labels; defaults describe the
-indicator, region, valid window and source. All can also be changed
-afterwards with `+ ggplot2::labs(...)`.}
+Raster and vector input must carry a CRS; a missing CRS is an
+error, never a guess. Data are reprojected to longitude/latitude
+and cropped to the region extent. When \code{data} is supplied,
+\code{date}, \code{tz}, \code{cycle} and \code{init_time} do not affect the values.}
+
+\item{data_only}{Logical scalar, default \code{FALSE}. \code{TRUE} returns
+the underlying raster instead of building a plot (see Value).}
+
+\item{title, subtitle, caption}{Character scalars or \code{NULL}
+(default). \code{NULL} builds labels from the indicator, region, valid
+window, source and cycle, e.g. title \code{"Air temperature at 2 m (daily mean)"}. Supply a string to replace one, or \code{""} to blank
+it. They can also be changed afterwards with
+\code{+ ggplot2::labs(...)}.}
 }
 \value{
-A ggplot object, or a SpatRaster if `data_only = TRUE`.
+A \code{ggplot} object (class \code{ggplot}) with standard ggplot2
+fill scale, guides, labs and \code{\link[=theme_forecast]{theme_forecast()}} theme, so any
+element can be overridden afterwards, e.g.
+\code{+ ggplot2::scale_fill_viridis_c()},
+\code{+ ggplot2::guides(fill = ggplot2::guide_colourbar())},
+\code{+ ggplot2::theme(legend.position = "top")} or
+\code{+ ggplot2::labs(title = "My title")}. Metadata is attached as
+\code{attr(plot, "forecastRmap")}, a list with elements \code{indicator},
+\code{date}, \code{tz}, \code{source}, \code{cycle}, \code{region}, \code{preset}, \code{boundary},
+\code{crs} and \code{bbox} (the last two describe the main panel and are
+what \code{\link[=add_hillshade]{add_hillshade()}} reads). For the United States preset the
+Alaska/Hawaii insets are pre-rendered panels: scale, guide, theme
+and label overrides apply to the main (contiguous US) panel only.
+If \code{data_only = TRUE}, a \code{terra} \code{SpatRaster} in longitude/latitude
+(EPSG:4326) cropped to the region, with
+\code{attr(raster, "forecastRmap")} holding \code{indicator}, \code{region},
+\code{date}, \code{tz}, \code{source} and \code{cycle}; no plot is built.
 }
 \description{
-Daily relative humidity (RH, percent) or dew point temperature (DPT,
-also written Td, \eqn{^\circ}C) at 2 m from the NOAA GFS forecast.
+Downloads NOAA GFS 2 m humidity fields for any region and draws a
+daily map with a fixed colour scale.
 }
 \details{
-Source variables: GFS `RH` and `DPT` at 2 m, sampled every
-  3 hours over the 24-hour window. Relative humidity is the daily mean
-  by default (`stat = "min"` gives the daily minimum, relevant for
-  fire and plant water stress); dew point is the daily mean. Model
-  forecast field, not station observations.
+Definitions: relative humidity (\code{RH}) is the ratio of
+actual to saturation water vapour pressure at 2 m, in percent;
+dew point temperature (\code{DPT}, also written Td) is the temperature
+to which air at 2 m must cool to saturate, in degrees Celsius.
+Source variables: GFS \code{RH} and \code{DPT} at level \verb{2_m_above_ground}
+on the 0.25 degree grid, sampled every 3 hours across the window.
+Relative humidity is aggregated as the daily mean, or the daily
+minimum with \code{stat = "min"} (relevant for fire danger and plant
+water stress); dew point is always the daily mean and \code{stat} is
+ignored for it. Fixed legend breaks: relative humidity every
+10 percent from 0 to 100; dew point every 5 degrees from -20 to
+30. Model forecast fields, not station observations. Valid range
+and caching are as for \code{\link[=map_temperature]{map_temperature()}}.
 }
 \examples{
 \dontrun{
 map_humidity()
+map_humidity(stat = "min", region = "Australia")
 map_humidity(variable = "dew_point", region = "Europe")
 }
 }
 \references{
-NOAA Global Forecast System (GFS).
+NOAA Global Forecast System (GFS),
+\url{https://www.nco.ncep.noaa.gov/pmb/products/gfs/}; data are fetched
+through the NOMADS GRIB filter,
+\url{https://nomads.ncep.noaa.gov/info.php?page=gribfilter}.
+Boundaries: Natural Earth, \url{https://www.naturalearthdata.com/},
+via the rnaturalearth package,
+\url{https://docs.ropensci.org/rnaturalearth/}.
+}
+\seealso{
+\code{\link[=map_temperature]{map_temperature()}}, \code{\link[=map_vpd]{map_vpd()}}, \code{\link[=map_heat_index]{map_heat_index()}}.
 }

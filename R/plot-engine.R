@@ -2,19 +2,29 @@
 # Returned plots are ordinary ggplot objects: standard fill scale, guides,
 # labs and theme, all replaceable by the user with `+ scale_fill_*()`,
 # `+ guides(...)`, `+ theme(...)`, `+ labs(...)` and extra layers.
-
 #' House theme for forecast maps
 #'
-#' A minimal ggplot2 theme used by every map in this package: no axes or
-#' grid, bold left-aligned title, small grey caption, legend on the right.
-#' Exported so users can reuse it or tweak it, for example
-#' `theme_forecast() + theme(legend.position = "top")`.
+#' The minimal ggplot2 theme applied by every map in this package: no
+#' axes or grid, bold left-aligned title, small grey caption, legend
+#' on the right, white backgrounds.
 #'
-#' @param base_size Base font size.
-#' @param ... Passed to [ggplot2::theme_minimal()].
-#' @return A ggplot2 theme object.
+#' @details Exported so users can reuse it on their own plots or tweak
+#'   a returned map, for example
+#'   `map_temperature() + theme_forecast(base_size = 13)` or
+#'   `theme_forecast() + ggplot2::theme(legend.position = "top")`.
+#'   Because returned maps are ordinary ggplot objects, adding this
+#'   theme (or any other) replaces the theme elements it sets.
+#' @param base_size Numeric scalar, base font size in points.
+#'   Default `11`; title, subtitle, caption and legend text scale
+#'   from it.
+#' @param ... Additional arguments passed to
+#'   [ggplot2::theme_minimal()], e.g. `base_family = "serif"`.
+#' @return A ggplot2 `theme` object, to add to a plot with `+`.
+#' @seealso [map_temperature()], [map_custom()], [add_hillshade()].
 #' @examples
 #' theme_forecast()
+#' theme_forecast(base_size = 13) +
+#'   ggplot2::theme(legend.position = "bottom")
 #' @export
 theme_forecast <- function(
   base_size = 11,
@@ -98,11 +108,19 @@ map_panel <- function(
   arrows = NULL,
   show_legend = TRUE,
   limits = NULL) {
-  panel_raster <- terra::crop(
-    raster,
-    terra::ext(bbox[["xmin"]], bbox[["xmax"]],
-               bbox[["ymin"]], bbox[["ymax"]]),
-    snap = "out")
+  panel_extent <- terra::ext(
+    bbox[["xmin"]], bbox[["xmax"]], bbox[["ymin"]], bbox[["ymax"]])
+  # Local data may cover only part of a preset (e.g. CONUS without
+  # Alaska/Hawaii). terra::crop() errors when extents do not overlap,
+  # so draw an empty panel (boundaries only) instead of failing.
+  overlaps <- !is.null(terra::intersect(terra::ext(raster), panel_extent))
+  panel_raster <- if (overlaps) {
+    terra::crop(raster, panel_extent, snap = "out")
+  } else {
+    blank <- terra::rast(panel_extent, resolution = 1, crs = "EPSG:4326")
+    terra::values(blank) <- NA_real_
+    blank
+  }
   method <- if (!is.null(classified)) "near" else "bilinear"
   projected <- cap_cells(terra::project(panel_raster, crs, method = method))
   frame <- as.data.frame(projected, xy = TRUE, na.rm = FALSE)

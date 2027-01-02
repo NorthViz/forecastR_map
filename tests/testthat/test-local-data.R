@@ -50,3 +50,12 @@ test_that("continuous legend differs from discrete", {
     class(discrete$scales$scales[[1]]),
     class(continuous$scales$scales[[1]])))
 })
+
+test_that("USA preset tolerates local data without Alaska/Hawaii", {
+  raster <- terra::rast(
+    nrows = 13, ncols = 30, xmin = -125, xmax = -66,
+    ymin = 24, ymax = 50, crs = "EPSG:4326")
+  terra::values(raster) <- 20
+  plot <- map_temperature(data = raster, region = "USA")
+  expect_s3_class(plot, "ggplot")
+})
